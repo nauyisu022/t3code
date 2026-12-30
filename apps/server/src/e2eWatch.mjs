@@ -1,0 +1,3 @@
+// e2eWatch.mjs <fetch-hooks dir> <log>: every change of the shared hook file's stat, looked at about every 2 ms
+import fs from "node:fs"; const [, , dir, log] = process.argv; let last = "", hook; const z = new Int32Array(new SharedArrayBuffer(4));
+for (;;) { try { hook ??= fs.readdirSync(dir).map((d) => `${dir}/${d}/reference-transaction`).find((f) => fs.existsSync(f)); if (hook) { const s = fs.statSync(hook, { bigint: true }), k = `ino ${s.ino} mode ${(s.mode & 0o777n).toString(8)} mtime ${s.mtimeNs} ctime ${s.ctimeNs}`; if (k !== last) fs.appendFileSync(log, `${Date.now()} ${(last = k)}\n`); } } catch {} Atomics.wait(z, 0, 0, 2); }
