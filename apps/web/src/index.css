@@ -2632,8 +2632,21 @@ code {
 
 /* Caps a long path, URL, or chip at 24rem; text past the cap wraps. */
 .chat-markdown :is(th, td) {
-  max-width: 24rem;
+  max-width: 26rem;
+  line-height: 1.55;
+  text-wrap: normal;
   overflow-wrap: break-word;
+}
+
+/* Keep inline code tokens inside tables intact (prevents Chromium from chopping
+   `4C/8Gi` into `4C/8G` + `i` after CJK punctuation or splitting `16 / 492` into
+   ragged two-line code chips, and avoids orphaned closing parentheses). */
+.chat-markdown :is(th, td) :not(pre) > code {
+  display: inline-block;
+  white-space: nowrap;
+  line-height: 1.35;
+  padding: 0.05em 0.3em;
+  vertical-align: baseline;
 }
 
 .chat-markdown [data-markdown-math] {
@@ -3026,4 +3039,189 @@ code {
 
 .messages-timeline-scroll:focus-visible {
   outline: none;
+}
+
+/* Agent Map Plus: Clean, borderless soft-surface 4-level hierarchy (pure rem)
+ * L1 Project      : 0rem, h-8, 0.8125rem/600 section header + subtle hairline divider, collapsed-only summary
+ * L2 Thread Group : borderless soft rounded fill (2.5%) + compact 0.75rem/500 header, collapsed-only count
+ * L3 Main Thread  : uniform 0.875rem hero row, title-first trailing slot, borderless metadata tags
+ * L4 Side / Sub   : quiet 1px vertical tree rail (.am-tree, 30% default -> 60% hover) + spacing split
+ */
+:root {
+  --am-rail-color: color-mix(in srgb, var(--sidebar-border) 30%, transparent);
+  --am-rail-active-color: color-mix(in srgb, var(--sidebar-foreground) 24%, transparent);
+  --am-group-card-bg: color-mix(in srgb, var(--sidebar-foreground) 2.5%, transparent);
+}
+
+/* L1: Project folders */
+li[data-testid="sidebar-project-folder"] {
+  margin-top: 0.125rem;
+}
+li[data-testid="sidebar-project-folder"] ~ li[data-testid="sidebar-project-folder"] {
+  margin-top: 0.75rem;
+  padding-top: 0.625rem;
+  border-top: 1px solid color-mix(in srgb, var(--sidebar-border) 28%, transparent);
+}
+
+/* L2: Folder-nested group card inset (left edge aligns with project icon at 0.625rem) */
+li:has(> [data-sidebar-row^="group:folder:"]),
+li[data-thread-item]:has([data-sidebar-parent^="group:folder:"]) {
+  margin-inline-start: 0.5rem;
+  margin-inline-end: 0.125rem;
+}
+
+/* L2: Seamless borderless soft container spanning group header + member rows across the 1px list gap */
+.am-group-card-head {
+  isolation: isolate;
+}
+.am-group-card-head::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -10;
+  border-radius: 0.5rem 0.5rem 0 0;
+  background-color: var(--am-group-card-bg);
+  pointer-events: none;
+}
+.am-group-card-head.am-group-card-closed::before {
+  border-radius: 0.5rem;
+}
+.am-group-card-row {
+  isolation: isolate;
+}
+.am-group-card-row::before {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  top: -1px;
+  bottom: 0;
+  z-index: -10;
+  background-color: var(--am-group-card-bg);
+  pointer-events: none;
+}
+.am-group-card-row.am-group-card-last::before {
+  border-radius: 0 0 0.5rem 0.5rem;
+}
+
+/* L3 -> L4 sole vertical tree rail, dead-center under parent disclosure chevron at any rem scale */
+.am-tree {
+  margin-inline-start: calc(0.5rem - 0.5px);
+  padding-inline-start: 0.5rem;
+  padding-bottom: 0.25rem;
+  margin-bottom: 0.125rem;
+  border-inline-start: 1px solid var(--am-rail-color);
+  transition: border-color 150ms ease;
+}
+li[data-thread-item]:has(> [data-testid="sidebar-row-folder"]) > .am-tree {
+  margin-inline-start: calc(1.125rem - 0.5px);
+}
+li[data-thread-item]:has(> [data-testid="sidebar-row-outline"]) > .am-tree {
+  margin-inline-start: calc(0.625rem - 0.5px);
+}
+.am-tree .am-tree {
+  margin-inline-start: calc(0.5rem - 0.5px);
+}
+.am-tree:hover {
+  border-inline-start-color: var(--am-rail-active-color);
+}
+.am-tree-settled {
+  margin-inline-start: calc(0.5rem - 0.5px);
+  padding-inline-start: 0.5rem;
+  border-inline-start: 1px solid color-mix(in srgb, var(--sidebar-border) 24%, transparent);
+}
+
+/* L4: Side chat open states in right panel (soft wash without extra edge bars) */
+.am-beside {
+  position: relative;
+  background-color: color-mix(in srgb, var(--info-foreground) 8%, transparent);
+  color: var(--sidebar-foreground);
+}
+.am-beside-bg {
+  position: relative;
+  background-color: color-mix(in srgb, var(--info-foreground) 3.5%, transparent);
+}
+
+/* L4a vs L4b typography & icons (all in rem so interface font-size scaling stays monotonic) */
+.am-side-row {
+  font-size: 0.8125rem;
+  color: color-mix(in srgb, var(--sidebar-foreground) 82%, transparent);
+}
+.am-side-icon {
+  color: color-mix(in srgb, var(--info-foreground) 78%, transparent);
+}
+.am-sub-row {
+  font-size: 0.75rem;
+  color: color-mix(in srgb, var(--muted-foreground) 82%, transparent);
+}
+.am-split-before {
+  margin-top: 0.375rem;
+}
+
+/* Settled disclosure row */
+button[data-sidebar-row$=":settled"] {
+  font-size: 0.71875rem;
+  opacity: 0.55;
+  transition: opacity 150ms ease;
+}
+button[data-sidebar-row$=":settled"]:hover {
+  opacity: 1;
+}
+
+/* Collapsed child count (borderless quiet numeral; colored only when active) */
+.am-collapsed-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding-inline: 0.125rem;
+  font-size: 0.6875rem;
+  line-height: 1;
+  font-weight: 500;
+  color: color-mix(in srgb, var(--secondary-label) 85%, transparent);
+}
+.am-collapsed-count-working {
+  color: var(--info-foreground);
+}
+.am-collapsed-count-needs {
+  color: var(--warning-foreground);
+}
+.am-chevron-has-active {
+  color: color-mix(in srgb, var(--sidebar-foreground) 75%, transparent);
+}
+.am-running-pill-idle {
+  color: var(--sidebar-muted-foreground);
+}
+.am-running-pill-active {
+  color: var(--info-foreground);
+  background-color: color-mix(in srgb, var(--info-foreground) 11%, transparent);
+}
+.am-running-pill-active:hover {
+  background-color: color-mix(in srgb, var(--info-foreground) 17%, transparent);
+}
+.am-running-pill-needs {
+  color: var(--warning-foreground);
+  background-color: color-mix(in srgb, var(--warning-foreground) 13%, transparent);
+}
+.am-running-pill-needs:hover {
+  background-color: color-mix(in srgb, var(--warning-foreground) 19%, transparent);
+}
+.am-project-running {
+  color: var(--info-foreground);
+}
+.am-checkout-branch {
+  color: color-mix(in srgb, var(--secondary-label) 82%, transparent);
+}
+.am-checkout-worktree {
+  color: color-mix(in srgb, var(--info-foreground) 84%, transparent);
+}
+.am-pulse-dot {
+  animation: am-pulse 1.6s ease-in-out infinite;
+}
+@keyframes am-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
 }

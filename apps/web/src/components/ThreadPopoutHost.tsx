@@ -28,16 +28,22 @@ import {
   isThreadRouteSnapshotAuthoritative,
   resolveThreadRouteRenderState,
 } from "../threadRoutes";
+import { autoRestoreWorkspacePopouts } from "../threadPopoutActions";
 import {
   closeAllThreadPopouts,
   closeThreadPopout,
+  POPOUT_ZOOM_STEP,
+  resetPopoutZoom,
   revealThreadPopout,
+  startIndependentZoomController,
+  stepPopoutZoom,
   useThreadPopoutStore,
   type ThreadPopout,
 } from "../threadPopoutStore";
 import type { ChatComposerHandle } from "./chat/ChatComposer";
 import { registerOpenFavoriteEditorCommand } from "./chat/OpenInPickerShortcut";
 import { ConfirmDialogHost } from "./ConfirmDialogHost";
+import { ProjectPopoutWindow } from "./ProjectPopoutWindow";
 import { QuitHoldOverlay } from "./QuitHoldOverlay";
 import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyHeader, EmptyTitle } from "./ui/empty";
@@ -84,7 +90,7 @@ const MAIN_WINDOW_COMMANDS = [
  * A pop-out window's own keys and focus: moving between its areas, and the app-wide commands,
  * which run in the main window. The chat registers its thread's commands itself.
  */
-function startPopoutWindow(view: Window): () => void {
+function startPopoutWindow(view: Window, popoutKey?: string): () => void {
   const commands: CommandHandlers = {};
   for (const command of MAIN_WINDOW_COMMANDS) {
     commands[command] = (event) => {
@@ -108,7 +114,33 @@ function startPopoutWindow(view: Window): () => void {
     event.stopPropagation();
     moveWorkspaceFocus(direction, undefined, view.document);
   };
+  const handlePopoutZoomKey = (event: KeyboardEvent) => {
+    if (!popoutKey || event.isComposing) return;
+    // Cmd+Option+ +/-/0 on macOS (Ctrl+Alt+ +/-/0 elsewhere) zooms only this pop-out window.
+    const primary = event.metaKey || event.ctrlKey;
+    if (!primary || !event.altKey) return;
+    if (
+      event.code === "Equal" ||
+      event.code === "NumpadAdd" ||
+      event.key === "+" ||
+      event.key === "="
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      stepPopoutZoom(popoutKey, POPOUT_ZOOM_STEP);
+    } else if (event.code === "Minus" || event.code === "NumpadSubtract" || event.key === "-") {
+      event.preventDefault();
+      event.stopPropagation();
+      stepPopoutZoom(popoutKey, -POPOUT_ZOOM_STEP);
+    } else if (event.code === "Digit0" || event.code === "Numpad0" || event.key === "0") {
+      event.preventDefault();
+      event.stopPropagation();
+      resetPopoutZoom(popoutKey);
+    }
+  };
+  view.addEventListener("keydown", handlePopoutZoomKey, true);
   const stops = [
+    () => view.removeEventListener("keydown", handlePopoutZoomKey, true),
     startWorkspaceFocusIn(view.document),
     registerCommands(commands, { view }),
     registerCommands(
@@ -166,7 +198,7 @@ function ThreadPopoutWindow({ popout }: { readonly popout: ThreadPopout }) {
     if (gone) closeThreadPopout(threadRef);
   }, [gone, threadRef]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the pop-out window's key scopes and area focus, and stops them when it closes
-  useEffect(() => startPopoutWindow(popout.window), [popout.window]);
+  useEffect(() => startPopoutWindow(popout.window, popout.key), [popout.window, popout.key]);
   const panelAnimations = usePanelAnimationSettings();
   const broadcasting = useBroadcastMode(popout.window);
   const composerRef = useRef<ChatComposerHandle | null>(null);
@@ -202,12 +234,33 @@ function ThreadPopoutWindow({ popout }: { readonly popout: ThreadPopout }) {
   );
 }
 
-/** Draws each popped-out thread into its window. */
+/** Draws each popped-out thread and project into its window. */
 export function ThreadPopoutHost() {
   const popouts = useThreadPopoutStore((state) => state.popouts);
+  const projectPopouts = useThreadPopoutStore((state) => state.projectPopouts);
+  // Decouple main and pop-out Cmd+/Cmd-/Cmd+0 zoom so only the focused window scales.
+  useEffect(() => startIndependentZoomController(), []);
+  // Auto-restore persisted multi-project workspace windows from the previous session.
+  useEffect(() => {
+    const timer = window.setTimeout(() => autoRestoreWorkspacePopouts(), 350);
+    return () => window.clearTimeout(timer);
+  }, []);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes the native windows when a route without the app shell, such as /connect, unmounts this host
   useEffect(() => closeAllThreadPopouts, []);
-  return popouts.map((popout) => <ThreadPopoutWindow key={popout.key} popout={popout} />);
+  return (
+    <>
+      {popouts.map((popout) => (
+        <ThreadPopoutWindow key={popout.key} popout={popout} />
+      ))}
+      {projectPopouts.map((popout) => (
+        <ProjectPopoutWindow
+          key={popout.key}
+          popout={popout}
+          startPopoutWindow={startPopoutWindow}
+        />
+      ))}
+    </>
+  );
 }
 
 /** What the main window shows for a thread that is open in its own window. */

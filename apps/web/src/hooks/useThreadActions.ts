@@ -1058,6 +1058,19 @@ export function useThreadActions() {
     if (wokeAt !== null) {
       markThreadVisited(scopedThreadKey(target), wokeAt);
     }
+    // Auto-close any open right-panel tab for this side chat when it is settled.
+    const rightPanelState = useRightPanelStore.getState();
+    const sideSurfaceId = `thread:${target.threadId}`;
+    for (const ownerKey of Object.keys(rightPanelState.byThreadKey)) {
+      const ownerRef = parseScopedThreadKey(ownerKey);
+      if (
+        ownerRef &&
+        ownerRef.environmentId === target.environmentId &&
+        rightPanelState.byThreadKey[ownerKey]?.surfaces.some((s) => s.id === sideSurfaceId)
+      ) {
+        rightPanelState.closeSurface(ownerRef, sideSurfaceId);
+      }
+    }
     showThreadUndoNotice({
       action: "Settled",
       claim: action,

@@ -7,6 +7,7 @@ import {
   XIcon,
 } from "lucide-react";
 import {
+  useState,
   type ComponentProps,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
@@ -67,6 +68,7 @@ export function SidebarThreadHeader({
   onClearSearch,
 }: SidebarThreadHeaderProps) {
   const gt = useGT();
+  const [nextExpandAll, setNextExpandAll] = useState(false);
   const newThreadLabel = newThreadShortcutLabel
     ? gt`New thread (${{ shortcut: newThreadShortcutLabel }})`
     : gt`New thread`;
@@ -102,16 +104,17 @@ export function SidebarThreadHeader({
         ) : null}
       </div>
       <div className="flex shrink-0 items-center">
-        {/* Search results have nothing to fold, and a narrow sidebar needs the room for the query. */}
+        {/* Single toggle frees horizontal room for the search box in narrow sidebars. */}
         {isSearching ? null : (
-          <>
-            <SidebarHeaderIconButton label={gt`Collapse all`} onClick={() => onExpandAll(false)}>
-              <ChevronsDownUpIcon />
-            </SidebarHeaderIconButton>
-            <SidebarHeaderIconButton label={gt`Expand all`} onClick={() => onExpandAll(true)}>
-              <ChevronsUpDownIcon />
-            </SidebarHeaderIconButton>
-          </>
+          <SidebarHeaderIconButton
+            label={nextExpandAll ? gt`Expand all` : gt`Collapse all`}
+            onClick={() => {
+              onExpandAll(nextExpandAll);
+              setNextExpandAll((current) => !current);
+            }}
+          >
+            {nextExpandAll ? <ChevronsUpDownIcon /> : <ChevronsDownUpIcon />}
+          </SidebarHeaderIconButton>
         )}
         {hasProjects ? projectScope : null}
         <SidebarHeaderIconButton

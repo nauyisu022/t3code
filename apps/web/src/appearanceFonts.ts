@@ -98,14 +98,23 @@ export function applyAppearanceFontVariables(
     root.style.setProperty("--list-marker-sans", `${(markerWidth / PROBE_FONT_SIZE).toFixed(3)}em`);
   }
 
-  root.style.fontSize = `${clampInterfaceFontSize(preferences.sizeInterface)}px`;
+  const interfaceSize = clampInterfaceFontSize(preferences.sizeInterface);
+  const promptSize = preferences.separate ? clampPromptFontSize(preferences.sizePrompt) : null;
+  const code = clampCodeFontSize(preferences.sizeCode);
+  root.dataset.baseFontInterface = String(interfaceSize);
+  root.dataset.baseFontCode = String(code);
+  root.dataset.baseFontPrompt = promptSize === null ? "" : String(promptSize);
+
+  const rawScale = Number.parseFloat(root.dataset.zoomScale ?? "");
+  const scale = Number.isFinite(rawScale) && rawScale > 0 ? rawScale : 1;
+
+  root.style.fontSize = `${(interfaceSize * scale).toFixed(2)}px`;
   root.style.setProperty(
     "--font-size-prompt",
-    preferences.separate ? `${clampPromptFontSize(preferences.sizePrompt)}px` : "var(--text-sm)",
+    promptSize === null ? "var(--text-sm)" : `${(promptSize * scale).toFixed(2)}px`,
   );
-  const code = clampCodeFontSize(preferences.sizeCode);
-  root.style.setProperty("--font-size-code", `${code}px`);
-  root.style.setProperty("--diffs-font-size", `${code}px`);
+  root.style.setProperty("--font-size-code", `${(code * scale).toFixed(2)}px`);
+  root.style.setProperty("--diffs-font-size", `${(code * scale).toFixed(2)}px`);
 
   if (preferences.smoothing) {
     root.style.setProperty("-webkit-font-smoothing", "antialiased");

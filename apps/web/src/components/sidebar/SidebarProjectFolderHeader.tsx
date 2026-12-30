@@ -51,6 +51,8 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   group: SidebarProjectSnapshot;
   collapsed: boolean;
   hiddenThreads: readonly EnvironmentThreadShell[];
+  totalCount?: number | undefined;
+  runningCount?: number | undefined;
   onDragProject: ((key: string | null) => void) | undefined;
   draggedProject: SidebarProjectSnapshot | undefined;
   onDropProject: (group: SidebarProjectSnapshot) => void;
@@ -89,7 +91,12 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
         })),
       )
     : null;
-  const hasCount = collapsed && hiddenThreads.length > 0;
+  const displayCount = props.totalCount ?? hiddenThreads.length;
+  // Show project summary count and running indicator only while collapsed so expanded shelves stay quiet.
+  const hasCount = collapsed && displayCount > 0;
+  const runningCount = props.runningCount ?? 0;
+  const showRunning = collapsed && runningCount > 0;
+  const showDot = collapsed && dot !== null && !(dot === "working" && showRunning);
   return (
     <li
       data-testid="sidebar-project-folder"
@@ -153,7 +160,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
                   setCutOffName(name.scrollWidth > name.clientWidth ? group.displayName : null),
                 );
               }}
-              className="min-w-0 flex-1 truncate text-sm font-medium text-sidebar-foreground/90"
+              className="min-w-0 flex-1 truncate text-[0.8125rem] font-semibold tracking-[0.01em] text-sidebar-foreground/88"
               dir={textDirection(group.displayName)}
             />
           }
@@ -170,7 +177,16 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
             className="size-3 shrink-0 text-sidebar-muted-foreground"
           />
         ) : null}
-        {dot ? (
+        {showRunning ? (
+          <span
+            aria-label={`${gt({ context: "thread status" })`Working`}: ${runningCount}`}
+            className="am-project-running inline-flex shrink-0 items-center gap-1 text-[0.6875rem] leading-none font-medium tabular-nums"
+          >
+            <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-info-foreground" />
+            <span>{runningCount}</span>
+          </span>
+        ) : null}
+        {showDot ? (
           <span className={cn("size-1.5 shrink-0 rounded-full", FOLDER_DOT_CLASS_NAME[dot])}>
             <span className="sr-only">{m(FOLDER_DOT_LABEL[dot])}</span>
           </span>
@@ -185,7 +201,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
         >
           {hasCount ? (
             <span className="text-xs tabular-nums text-sidebar-muted-foreground group-hover/project-folder:invisible group-has-[[data-sidebar-action-for]:focus]/project-folder:invisible pointer-coarse:invisible">
-              {hiddenThreads.length}
+              {displayCount}
             </span>
           ) : null}
         </span>
@@ -197,8 +213,8 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
           )}
         />
       </button>
-      {/* Sits over the count, which hides on hover or focus, and left of the chevron. */}
-      <span className="absolute inset-y-0 right-6 flex items-center opacity-0 focus-within:opacity-100 group-hover/project-folder:opacity-100 pointer-coarse:opacity-100">
+      {/* Sits over the count, which hides on hover or focus, and left of the chevron. Anchored to button height so li top-padding does not shift it. */}
+      <span className="absolute right-6 bottom-0 flex h-8 items-center opacity-0 focus-within:opacity-100 group-hover/project-folder:opacity-100 pointer-coarse:opacity-100">
         <SharedTooltipTrigger
           render={
             <Button

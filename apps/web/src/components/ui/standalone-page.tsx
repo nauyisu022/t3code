@@ -27,7 +27,7 @@ export function StandalonePageHeader({
           className="flex items-baseline gap-1.5"
           role="img"
           // oxlint-disable-next-line t3code/no-untranslated-copy -- build name
-          aria-label="Agent Map, an unofficial build"
+          aria-label="Agent Map"
         >
           <T3Wordmark className="size-3.5 shrink-0 self-center text-foreground" aria-hidden />
           {/* oxlint-disable-next-line t3code/no-untranslated-copy -- build name */}

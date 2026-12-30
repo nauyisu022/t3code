@@ -7,7 +7,10 @@ import {
   isAppModalPage,
 } from "../components/sidebar/mainAppLocation";
 import type { ThreadRouteTarget } from "../threadRoutes";
-import { useThreadRouteTarget } from "./useThreadRouteTarget";
+import {
+  useHasThreadRouteTargetOverride,
+  useThreadRouteTarget,
+} from "./useThreadRouteTarget";
 
 function threadRouteTargetKey(target: ThreadRouteTarget | null) {
   if (!target) return null;
@@ -16,11 +19,13 @@ function threadRouteTargetKey(target: ThreadRouteTarget | null) {
 
 /** Settings and Usage render over the thread that opened them; that thread stays the shown one. */
 export function useShownThreadRouteTarget() {
+  const hasOverride = useHasThreadRouteTargetOverride();
   const routeTarget = useThreadRouteTarget();
   // Read matches, not location, so this agrees with the params useThreadRouteTarget reads.
-  const modalOpen = useMatches({
+  const routeModalOpen = useMatches({
     select: (matches) => matches.some((match) => isAppModalPage(match.pathname)),
   });
+  const modalOpen = hasOverride ? false : routeModalOpen;
   const [backgroundTarget, setBackgroundTarget] = useState(() =>
     modalOpen ? getAppModalReturnThreadTarget() : routeTarget,
   );

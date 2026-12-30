@@ -1,28 +1,65 @@
 import {
+  AppWindowIcon,
   ArrowLeftIcon,
   ArrowRightIcon,
+  BookmarkCheckIcon,
+  BookmarkIcon,
   ChartNoAxesColumnIcon,
+  RotateCcwIcon,
+  MinusIcon,
+  PlusIcon,
   SettingsIcon,
+  Trash2Icon,
   GiftIcon,
+  XIcon,
 } from "lucide-react";
-import type { ReactNode } from "react";
+import { memo, type ReactNode, useState } from "react";
 import { T, useGT } from "gt-react";
-import { memo } from "react";
 import { Link, useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 
 import { useAtomValue } from "@effect/atom-react";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { resolveThreadListRowStatus } from "@t3tools/client-runtime/state/thread-status";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
+import { useThreadRouteTarget } from "../../hooks/useThreadRouteTarget";
 import { isHomeDraftOpen } from "../../homeDraft";
 import { shortcutLabelForCommand } from "../../keybindings";
+import { resolveThreadOpenRoute } from "../../lib/sideChatPane";
 import {
   navigateHistory,
   useCanNavigateHistory,
   type HistoryDirection,
 } from "../../navigationHistory";
+import { useThreadShells } from "../../state/entities";
 import { hasMcpFailuresAtom } from "../../state/presentation";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { useWrappedUnopened } from "../../state/wrappedNotice";
+import {
+  openWorkspacePreset,
+  retryRestoreWorkspacePopouts,
+} from "../../threadPopoutActions";
+import {
+  closeProjectPopoutByKey,
+  deleteProjectPopoutPreset,
+  dismissPendingRestorePopouts,
+  formatProjectPopoutLabel,
+  revealProjectPopoutByKey,
+  saveProjectPopoutAsPreset,
+  POPOUT_ZOOM_MAX,
+  POPOUT_ZOOM_MIN,
+  POPOUT_ZOOM_STEP,
+  resetMainWindowZoom,
+  resetPopoutZoom,
+  setProjectPopoutTitle,
+  stepPopoutZoom,
+  threadPopoutsSupported,
+  useMainWindowZoom,
+  usePopoutZoom,
+  useThreadPopoutStore,
+  type ProjectPopout,
+} from "../../threadPopoutStore";
+import { buildThreadRouteParams } from "../../threadRoutes";
 import { cn } from "../../lib/utils";
 import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
 import { T3Wordmark } from "../T3Wordmark";
@@ -34,6 +71,20 @@ import {
 } from "../SidebarStageBackdrop";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import {
+  Menu,
+  MenuGroup,
+  MenuGroupLabel,
+  MenuItem,
+  MenuItemDetail,
+  MenuPopup,
+  MenuSeparator,
+  MenuSub,
+  MenuSubPopup,
+  MenuSubTrigger,
+  MenuTrigger,
+} from "../ui/menu";
+import { toastManager } from "../ui/toast";
 import {
   SidebarFooter,
   SidebarMenu,
@@ -56,8 +107,10 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 export const SidebarChromeHeader = memo(function SidebarChromeHeader({
   isElectron,
+  popoutWorkspace,
 }: {
   isElectron: boolean;
+  popoutWorkspace?: ProjectPopout | undefined;
 }) {
   const stageLabel = useEnvironmentStageLabel();
   const environmentIdentificationMode = useEnvironmentIdentificationMode();
@@ -87,16 +140,28 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
         />
       </div>
       <div className="relative z-10 flex h-8 min-w-0 flex-1 flex-wrap content-start items-center gap-x-2 overflow-hidden py-0.5">
-        <div className="flex shrink-0 items-center gap-1">
-          <SidebarBrand onBackdrop={backdropVariant !== null} />
-          {isElectron ? (
+        <div
+          className={cn(
+            "flex min-w-0 items-center gap-1",
+            popoutWorkspace ? "flex-1" : "shrink-0",
+          )}
+        >
+          {popoutWorkspace ? (
+            <PopoutWorkspaceBrand
+              popout={popoutWorkspace}
+              onBackdrop={backdropVariant !== null}
+            />
+          ) : (
+            <SidebarBrand onBackdrop={backdropVariant !== null} />
+          )}
+          {isElectron && !popoutWorkspace ? (
             <div className="hidden items-center md:flex">
               <HistoryNavigationButton direction="back" onBackdrop={backdropVariant !== null} />
               <HistoryNavigationButton direction="forward" onBackdrop={backdropVariant !== null} />
             </div>
           ) : null}
         </div>
-        {pillLabel ? (
+        {pillLabel && !popoutWorkspace ? (
           <div className="ml-1 flex h-7 items-center">
             <Badge data-environment-identification="pill" size="sm" variant="secondary">
               {pillLabel}
@@ -108,6 +173,424 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
   );
 });
 
+export function SidebarStatusStrip({
+  totalCount,
+  memberProjectKeys,
+  popoutWorkspace,
+}: {
+  totalCount: number;
+  memberProjectKeys?: ReadonlySet<string> | undefined;
+  popoutWorkspace?: ProjectPopout | undefined;
+}) {
+  const gt = useGT();
+  const navigate = useNavigate();
+  const route = useThreadRouteTarget();
+  const shells = useThreadShells();
+  const running: Array<(typeof shells)[number]> = [];
+  const needsYou: Array<(typeof shells)[number]> = [];
+  for (const shell of shells) {
+    if (shell.archivedAt !== null) continue;
+    if (
+      memberProjectKeys !== undefined &&
+      !memberProjectKeys.has(`${shell.environmentId}:${shell.projectId}`)
+    ) {
+      continue;
+    }
+    const status = resolveThreadListRowStatus(shell);
+    if (status === "preparing" || status === "working") {
+      running.push(shell);
+    } else if (
+      status === "approval" ||
+      status === "input" ||
+      status === "action" ||
+      status === "request"
+    ) {
+      needsYou.push(shell);
+    }
+  }
+  const currentId = route?.kind === "server" ? route.threadRef.threadId : null;
+  const jumpToNext = (list: ReadonlyArray<(typeof shells)[number]>) => {
+    if (list.length === 0) return;
+    const currentIdx = currentId ? list.findIndex((t) => t.id === currentId) : -1;
+    const next = list[(currentIdx + 1) % list.length]!;
+    const ref = scopeThreadRef(next.environmentId, next.id);
+    void navigate({
+      to: "/$environmentId/$threadId",
+      params: buildThreadRouteParams(resolveThreadOpenRoute(ref, next.source, false)),
+    });
+  };
+  const workingLabel = gt({ context: "thread status" })`Working`;
+  const needsYouLabel = gt`Needs you`;
+  const totalLabel = gt`Threads`;
+  const renderListTooltip = (heading: string, list: ReadonlyArray<(typeof shells)[number]>) =>
+    list.length === 0 ? (
+      <span>{heading}</span>
+    ) : (
+      <span className="flex max-w-60 flex-col gap-1">
+        <span className="font-medium">{heading}</span>
+        {list.slice(0, 6).map((shell) => (
+          <span key={`${shell.environmentId}:${shell.id}`} className="truncate opacity-80">
+            {shell.title}
+          </span>
+        ))}
+        {list.length > 6 ? <span className="opacity-65">+{list.length - 6}</span> : null}
+      </span>
+    );
+
+  const hasActivity = running.length > 0 || needsYou.length > 0;
+
+  return (
+    <div className="am-status-strip mt-1 flex min-h-6 items-center gap-1.5 px-1.5 text-xs tabular-nums">
+      {running.length > 0 ? (
+        <SharedTooltipTrigger
+          render={
+            <button
+              type="button"
+              onClick={() => jumpToNext(running)}
+              aria-label={`${workingLabel}: ${running.length}`}
+              className="am-running-pill-active inline-flex h-5.5 cursor-pointer items-center gap-1.5 rounded-full px-2 text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring"
+            />
+          }
+          label={renderListTooltip(`${workingLabel}: ${running.length}`, running)}
+          side="bottom"
+        >
+          <span
+            aria-hidden
+            className="size-1.5 shrink-0 rounded-full bg-info-foreground am-pulse-dot"
+          />
+          <span>
+            {workingLabel} {running.length}
+          </span>
+        </SharedTooltipTrigger>
+      ) : null}
+      {needsYou.length > 0 ? (
+        <SharedTooltipTrigger
+          render={
+            <button
+              type="button"
+              onClick={() => jumpToNext(needsYou)}
+              aria-label={`${needsYouLabel}: ${needsYou.length}`}
+              className="am-running-pill-needs inline-flex h-5.5 cursor-pointer items-center gap-1.5 rounded-full px-2 text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring"
+            />
+          }
+          label={renderListTooltip(`${needsYouLabel}: ${needsYou.length}`, needsYou)}
+          side="bottom"
+        >
+          <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-warning-foreground" />
+          <span>
+            {needsYouLabel} {needsYou.length}
+          </span>
+        </SharedTooltipTrigger>
+      ) : null}
+      {!hasActivity ? (
+        <span className="px-0.5 text-xs text-sidebar-muted-foreground">
+          {totalLabel} {totalCount}
+        </span>
+      ) : null}
+      <span className="ml-auto flex items-center gap-1.5 text-xs text-sidebar-muted-foreground">
+        {memberProjectKeys === undefined && threadPopoutsSupported ? (
+          <WorkspacePopoutsMenu isZh={gt`Copy path` === "复制路径"} />
+        ) : null}
+        {hasActivity ? (
+          <span title={`${totalLabel} ${totalCount}`}>{totalCount}</span>
+        ) : null}
+      </span>
+      {!popoutWorkspace && threadPopoutsSupported ? <MainZoomBadge /> : null}
+    </div>
+  );
+}
+
+function WorkspacePopoutsMenu({ isZh }: { isZh: boolean }) {
+  const projectPopouts = useThreadPopoutStore((state) => state.projectPopouts);
+  const presets = useThreadPopoutStore((state) => state.presets);
+  const pendingRestorePopouts = useThreadPopoutStore((state) => state.pendingRestorePopouts);
+  const badgeCount = pendingRestorePopouts.length || projectPopouts.length || presets.length;
+  const hasPending = pendingRestorePopouts.length > 0;
+
+  return (
+    <Menu>
+      <SharedTooltipTrigger
+        side="bottom"
+        label={
+          hasPending
+            ? isZh
+              ? `可恢复上次的 ${pendingRestorePopouts.length} 个独立窗口`
+              : `Restore ${pendingRestorePopouts.length} previous workspace windows`
+            : isZh
+              ? "独立工作区窗口与预设"
+              : "Workspace windows & presets"
+        }
+        render={
+          <MenuTrigger
+            render={
+              <button
+                type="button"
+                aria-label={isZh ? "独立工作区窗口与预设" : "Workspace windows & presets"}
+                className={cn(
+                  "inline-flex h-6 cursor-pointer items-center gap-1 rounded-full px-1.5 text-xs font-medium outline-none transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-ring",
+                  hasPending
+                    ? "am-running-pill-needs"
+                    : projectPopouts.length > 0
+                      ? "text-sidebar-foreground/85"
+                      : "text-sidebar-muted-foreground",
+                )}
+              />
+            }
+          />
+        }
+      >
+        <AppWindowIcon aria-hidden className="size-3.5 shrink-0" />
+        {badgeCount > 0 ? <span className="tabular-nums text-[0.6875rem]">{badgeCount}</span> : null}
+      </SharedTooltipTrigger>
+
+      <MenuPopup align="end" sideOffset={6} className="w-64">
+        {hasPending ? (
+          <>
+            <MenuGroup>
+              <MenuGroupLabel>
+                {isZh ? "上次会话未恢复" : "Previous session"}
+              </MenuGroupLabel>
+              <MenuItem onClick={() => retryRestoreWorkspacePopouts()}>
+                <RotateCcwIcon className="size-3.5" />
+                <span>
+                  {isZh
+                    ? `恢复上次的 ${pendingRestorePopouts.length} 个窗口`
+                    : `Restore ${pendingRestorePopouts.length} windows`}
+                </span>
+              </MenuItem>
+              <MenuItem onClick={() => dismissPendingRestorePopouts()}>
+                <XIcon className="size-3.5" />
+                <span>{isZh ? "忽略此次恢复" : "Dismiss"}</span>
+              </MenuItem>
+            </MenuGroup>
+            <MenuSeparator />
+          </>
+        ) : null}
+
+        {projectPopouts.length > 0 ? (
+          <>
+            <MenuGroup>
+              <MenuGroupLabel>{isZh ? "已打开的独立窗口" : "Open workspaces"}</MenuGroupLabel>
+              {projectPopouts.map((popout) => {
+                const label = formatProjectPopoutLabel(popout);
+                const isSaved =
+                  popout.presetId != null && presets.some((preset) => preset.id === popout.presetId);
+                return (
+                  <MenuSub key={popout.key}>
+                    <MenuSubTrigger onClick={() => revealProjectPopoutByKey(popout.key)}>
+                      <AppWindowIcon className="size-3.5" />
+                      <span className="min-w-0 flex-1 truncate">{label}</span>
+                      <MenuItemDetail>{popout.projects.length}</MenuItemDetail>
+                    </MenuSubTrigger>
+                    <MenuSubPopup>
+                      <MenuItem onClick={() => revealProjectPopoutByKey(popout.key)}>
+                        <AppWindowIcon className="size-3.5" />
+                        <span>{isZh ? "切到此窗口" : "Focus window"}</span>
+                      </MenuItem>
+                      <MenuItem
+                        onClick={() => {
+                          const saved = saveProjectPopoutAsPreset(popout.key);
+                          if (saved) {
+                            toastManager.add({
+                              type: "success",
+                              title: isSaved
+                                ? isZh
+                                  ? `已更新预设「${saved.name}」`
+                                  : `Updated preset "${saved.name}"`
+                                : isZh
+                                  ? `已保存预设「${saved.name}」`
+                                  : `Saved preset "${saved.name}"`,
+                            });
+                          }
+                        }}
+                      >
+                        {isSaved ? (
+                          <BookmarkCheckIcon className="size-3.5" />
+                        ) : (
+                          <BookmarkIcon className="size-3.5" />
+                        )}
+                        <span>
+                          {isSaved
+                            ? isZh
+                              ? "更新预设"
+                              : "Update preset"
+                            : isZh
+                              ? "保存为预设"
+                              : "Save as preset"}
+                        </span>
+                      </MenuItem>
+                      <MenuSeparator />
+                      <MenuItem
+                        variant="destructive"
+                        onClick={() => closeProjectPopoutByKey(popout.key)}
+                      >
+                        <XIcon className="size-3.5" />
+                        <span>{isZh ? "关闭窗口" : "Close window"}</span>
+                      </MenuItem>
+                    </MenuSubPopup>
+                  </MenuSub>
+                );
+              })}
+            </MenuGroup>
+            {presets.length > 0 ? <MenuSeparator /> : null}
+          </>
+        ) : null}
+
+        {presets.length > 0 ? (
+          <MenuGroup>
+            <MenuGroupLabel>{isZh ? "工作区预设" : "Saved presets"}</MenuGroupLabel>
+            {presets.map((preset) => {
+              const isOpen = projectPopouts.some((p) => p.presetId === preset.id);
+              const detail = preset.projects.map((p) => p.displayName).join(" + ");
+              return (
+                <MenuItem
+                  key={preset.id}
+                  onClick={() => openWorkspacePreset(preset)}
+                >
+                  <BookmarkCheckIcon
+                    className={cn("size-3.5", isOpen ? "text-info-foreground" : "opacity-70")}
+                  />
+                  <span className="min-w-0 flex-1 truncate">{preset.name}</span>
+                  <MenuItemDetail className="max-w-24 truncate">{detail}</MenuItemDetail>
+                </MenuItem>
+              );
+            })}
+            {presets.length >= 2 ? (
+              <MenuItem
+                onClick={() => {
+                  for (const preset of presets) openWorkspacePreset(preset);
+                }}
+              >
+                <AppWindowIcon className="size-3.5" />
+                <span>{isZh ? "一键打开全部预设" : "Open all presets"}</span>
+              </MenuItem>
+            ) : null}
+            <MenuSeparator />
+            <MenuSub>
+              <MenuSubTrigger>
+                <Trash2Icon className="size-3.5" />
+                <span>{isZh ? "删除预设" : "Delete preset"}</span>
+              </MenuSubTrigger>
+              <MenuSubPopup>
+                {presets.map((preset) => (
+                  <MenuItem
+                    key={preset.id}
+                    variant="destructive"
+                    onClick={() => {
+                      deleteProjectPopoutPreset(preset.id);
+                      toastManager.add({
+                        type: "info",
+                        title: isZh
+                          ? `已删除预设「${preset.name}」`
+                          : `Deleted preset "${preset.name}"`,
+                      });
+                    }}
+                  >
+                    <Trash2Icon className="size-3.5" />
+                    <span className="min-w-0 flex-1 truncate">{preset.name}</span>
+                  </MenuItem>
+                ))}
+              </MenuSubPopup>
+            </MenuSub>
+          </MenuGroup>
+        ) : projectPopouts.length === 0 && !hasPending ? (
+          <div className="px-2.5 py-2 text-xs text-muted-foreground">
+            {isZh
+              ? "右键项目文件夹打开独立窗口后，可点顶栏书签按钮保存为预设。"
+              : "Pop out a project folder, then click the bookmark icon in its header to save a preset."}
+          </div>
+        ) : null}
+      </MenuPopup>
+    </Menu>
+  );
+}
+
+function MainZoomBadge() {
+  const gt = useGT();
+  const isZh = gt`Copy path` === "复制路径";
+  const zoom = useMainWindowZoom();
+  const pct = Math.round(zoom * 100);
+  if (pct === 100) return null;
+  return (
+    <SharedTooltipTrigger
+      side="bottom"
+      label={isZh ? "主窗口缩放比例（点击重置为 100%）" : "Main window zoom (click to reset to 100%)"}
+      render={
+        <button
+          type="button"
+          onClick={() => resetMainWindowZoom()}
+          aria-label={isZh ? "重置主窗口缩放为 100%" : "Reset main window zoom to 100%"}
+          className="inline-flex h-5 shrink-0 cursor-pointer items-center rounded-full bg-sidebar-foreground/[0.06] px-1.5 text-[0.6875rem] font-medium tabular-nums text-sidebar-foreground outline-none hover:bg-sidebar-row-hover"
+        />
+      }
+    >
+      {pct}%
+    </SharedTooltipTrigger>
+  );
+}
+
+function PopoutZoomControl({
+  popoutKey,
+  onBackdrop = false,
+}: {
+  popoutKey: string;
+  onBackdrop?: boolean;
+}) {
+  const gt = useGT();
+  const isZh = gt`Copy path` === "复制路径";
+  const zoom = usePopoutZoom(popoutKey);
+  const pct = Math.round(zoom * 100);
+  const shortcutHint = isZh
+    ? "独立缩放此窗口（支持 ⌘+/- 或 ⌘⌥+/-，不与主窗口联动）"
+    : "Independent window zoom (⌘+/- or ⌘⌥+/-, decoupled from main window)";
+  return (
+    <SharedTooltipTrigger
+      side="bottom"
+      label={shortcutHint}
+      render={
+        <span
+          className={cn(
+            "group/zoom inline-flex h-5 shrink-0 items-center gap-0.5 rounded-md px-1 text-[0.6875rem] tabular-nums [-webkit-app-region:no-drag] transition-opacity",
+            onBackdrop
+              ? "text-white/80 hover:bg-white/12"
+              : "text-sidebar-muted-foreground hover:bg-sidebar-row-hover",
+            pct === 100 && "opacity-65 hover:opacity-100",
+          )}
+        />
+      }
+    >
+      <button
+        type="button"
+        disabled={zoom <= POPOUT_ZOOM_MIN + 0.001}
+        aria-label={isZh ? "缩小独立窗口" : "Zoom out pop-out window"}
+        onClick={() => stepPopoutZoom(popoutKey, -POPOUT_ZOOM_STEP)}
+        className="inline-flex size-3.5 cursor-pointer items-center justify-center rounded outline-none hover:text-foreground disabled:cursor-default disabled:opacity-35"
+      >
+        <MinusIcon className="size-2.5" />
+      </button>
+      <button
+        type="button"
+        aria-label={isZh ? "重置独立窗口缩放为 100%" : "Reset pop-out zoom to 100%"}
+        onClick={() => resetPopoutZoom(popoutKey)}
+        className={cn(
+          "min-w-7 cursor-pointer rounded px-0.5 text-center font-medium outline-none hover:text-foreground",
+          pct !== 100 && (onBackdrop ? "text-white" : "text-sidebar-foreground"),
+        )}
+      >
+        {pct}%
+      </button>
+      <button
+        type="button"
+        disabled={zoom >= POPOUT_ZOOM_MAX - 0.001}
+        aria-label={isZh ? "放大独立窗口" : "Zoom in pop-out window"}
+        onClick={() => stepPopoutZoom(popoutKey, POPOUT_ZOOM_STEP)}
+        className="inline-flex size-3.5 cursor-pointer items-center justify-center rounded outline-none hover:text-foreground disabled:cursor-default disabled:opacity-35"
+      >
+        <PlusIcon className="size-2.5" />
+      </button>
+    </SharedTooltipTrigger>
+  );
+}
 export function SidebarBrandWidthProbe({
   isElectron,
   onWidthChange,
@@ -179,6 +662,153 @@ function HistoryNavigationButton({
   );
 }
 
+function PopoutWorkspaceBrand({
+  popout,
+  onBackdrop,
+}: {
+  popout: ProjectPopout;
+  onBackdrop: boolean;
+}) {
+  const gt = useGT();
+  const isZh = gt`Copy path` === "复制路径";
+  const label = formatProjectPopoutLabel(popout);
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState("");
+  const projectNames = popout.projects.map((p) => p.displayName).join(" · ");
+
+  const commit = () => {
+    setProjectPopoutTitle(popout.key, draft);
+    setEditing(false);
+  };
+
+  if (editing) {
+    return (
+      <div
+        className={cn(
+          "relative z-10 ml-[var(--workspace-titlebar-content-left)] hidden h-7 min-w-0 flex-1 items-center gap-1.5 [-webkit-app-region:no-drag] md:flex",
+          onBackdrop ? "text-white" : "text-foreground",
+        )}
+      >
+        <AppWindowIcon aria-hidden className="size-3.5 shrink-0 opacity-80" />
+        <input
+          type="text"
+          autoFocus
+          value={draft}
+          placeholder={formatProjectPopoutLabel({ projects: popout.projects, customTitle: null })}
+          onChange={(event) => setDraft(event.target.value)}
+          onBlur={commit}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              commit();
+            } else if (event.key === "Escape") {
+              event.preventDefault();
+              setEditing(false);
+            }
+          }}
+          className={cn(
+            "h-6 min-w-0 flex-1 rounded px-1.5 text-sm font-medium outline-none ring-1",
+            onBackdrop
+              ? "bg-white/15 text-white placeholder:text-white/55 ring-white/35 focus:ring-white/70"
+              : "bg-background/85 text-foreground placeholder:text-muted-foreground ring-border focus:ring-ring",
+          )}
+        />
+      </div>
+    );
+  }
+
+  const presets = useThreadPopoutStore((state) => state.presets);
+  const isSavedPreset =
+    popout.presetId != null && presets.some((preset) => preset.id === popout.presetId);
+
+  const handleSavePreset = () => {
+    const saved = saveProjectPopoutAsPreset(popout.key);
+    if (!saved) return;
+    toastManager.add({
+      type: "success",
+      title: isSavedPreset
+        ? isZh
+          ? `已更新工作区预设「${saved.name}」`
+          : `Updated workspace preset "${saved.name}"`
+        : isZh
+          ? `已保存工作区预设「${saved.name}」`
+          : `Saved workspace preset "${saved.name}"`,
+    });
+  };
+
+  return (
+    <div className="relative z-10 ml-[var(--workspace-titlebar-content-left)] hidden h-7 min-w-0 flex-1 items-center gap-0.5 md:flex">
+      <SharedTooltipTrigger
+        side="bottom"
+        label={
+          <span className="flex flex-col gap-0.5">
+            <span className="font-medium">{projectNames}</span>
+            <span className="opacity-75">
+              {isZh ? "双击重命名此独立窗口" : "Double-click to rename workspace"}
+            </span>
+          </span>
+        }
+        render={
+          <button
+            type="button"
+            onDoubleClick={() => {
+              setDraft(popout.customTitle ?? "");
+              setEditing(true);
+            }}
+            className={cn(
+              "flex h-7 min-w-0 flex-1 cursor-text items-center gap-1.5 overflow-hidden rounded-md px-1 text-left outline-hidden [-webkit-app-region:no-drag] ring-ring focus-visible:ring-2 focus-visible:ring-inset",
+              onBackdrop
+                ? "text-white hover:bg-white/12"
+                : "text-foreground hover:bg-sidebar-row-hover",
+            )}
+          />
+        }
+      >
+        <AppWindowIcon aria-hidden className="size-3.5 shrink-0 opacity-85" />
+        <span className="min-w-0 truncate text-sm font-medium tracking-tight">{label}</span>
+      </SharedTooltipTrigger>
+
+      <PopoutZoomControl popoutKey={popout.key} onBackdrop={onBackdrop} />
+
+      <SharedTooltipTrigger
+        side="bottom"
+        label={
+          isSavedPreset
+            ? isZh
+              ? "已保存预设（点击更新当前项目组合）"
+              : "Saved preset (click to update)"
+            : isZh
+              ? "保存当前项目组合为工作区预设"
+              : "Save workspace as preset"
+        }
+        render={
+          <button
+            type="button"
+            aria-label={isZh ? "保存为工作区预设" : "Save workspace preset"}
+            onClick={handleSavePreset}
+            className={cn(
+              "flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md outline-hidden [-webkit-app-region:no-drag] ring-ring focus-visible:ring-2 focus-visible:ring-inset",
+              onBackdrop
+                ? isSavedPreset
+                  ? "text-white hover:bg-white/15"
+                  : "text-white/70 hover:bg-white/15 hover:text-white"
+                : isSavedPreset
+                  ? "text-info-foreground hover:bg-sidebar-row-hover"
+                  : "text-muted-foreground hover:bg-sidebar-row-hover hover:text-foreground",
+            )}
+          />
+        }
+      >
+        {isSavedPreset ? (
+          <BookmarkCheckIcon className="size-3.5" />
+        ) : (
+          <BookmarkIcon className="size-3.5" />
+        )}
+      </SharedTooltipTrigger>
+    </div>
+  );
+}
+
 function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
   const gt = useGT();
   const router = useRouter();
@@ -202,21 +832,13 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
   );
 }
 
-function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {
+function SidebarBrandMark({ onBackdrop: _onBackdrop }: { onBackdrop: boolean }) {
   return (
     <span className="inline-flex min-w-0 items-baseline gap-1 text-sm font-medium tracking-tight">
       <T3Wordmark aria-hidden className="size-3.5 shrink-0 self-center" />
       <span className="shrink-0 [text-box:trim-both_cap_alphabetic] supports-[text-box:trim-both_cap_alphabetic]:py-1">
         {/* oxlint-disable-next-line t3code/no-untranslated-copy -- build name */}
         {"Agent Map"}
-      </span>
-      <span
-        className={cn(
-          "truncate [text-box:trim-both_cap_alphabetic] supports-[text-box:trim-both_cap_alphabetic]:py-1",
-          onBackdrop ? "text-white/70" : "text-muted-foreground",
-        )}
-      >
-        {"unofficial"}
       </span>
     </span>
   );

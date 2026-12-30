@@ -16,17 +16,32 @@ import {
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { isOrchestrationV2WorkActive } from "@t3tools/contracts/orchestrationV2";
+import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
 import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
 import { T, useGT, useMessages } from "gt-react";
-import { ArrowLeftIcon, ArrowUpRightIcon, SquareIcon, Trash2Icon, XIcon } from "lucide-react";
+import {
+  ArrowLeftIcon,
+  ArrowUpRightIcon,
+  CheckIcon,
+  EllipsisIcon,
+  FolderGit2Icon,
+  GitBranchIcon,
+  Link2Icon,
+  SquareIcon,
+  Trash2Icon,
+  XIcon,
+} from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 
 import { useClosedViewStore } from "../../closedViewStore";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { ComposerHandleContext } from "../../composerHandleContext";
 import { useClientSettings } from "../../hooks/useSettings";
+import { useThreadActions } from "../../hooks/useThreadActions";
+import { configuredHostedAppUrl } from "../../hostedPairing";
 import { releaseComposerDraftUploads } from "../../lib/composerDraftUploads";
+import { copyThreadReference } from "../../lib/copyThreadReference";
 import type { SideChatParentPanel } from "../../lib/sideChatPane";
 import { readLocalApi } from "../../localApi";
 import {
@@ -36,6 +51,7 @@ import {
   useRightPanelStore,
 } from "../../rightPanelStore";
 import { useQuietThreadProjection, useQuietThreadShell } from "../../state/entities";
+import { ThreadCheckoutBadge } from "../sidebar/SidebarNestedSubagents";
 import { providersIgnoringCheckedAtAtom } from "../../state/server";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentScope } from "../../state/session";
@@ -52,7 +68,9 @@ import { textDirection } from "../../textDirection";
 import ChatView from "../ChatView";
 import { PoppedOutThreadState } from "../ThreadPopoutHost";
 import { Button } from "../ui/button";
+import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { Spinner } from "../ui/spinner";
+import { formatWorktreePathForDisplay } from "../../worktreeCleanup";
 import { toastManager } from "../ui/toast";
 import { AgentElapsed } from "./AgentElapsed";
 import { BackgroundThreadContext } from "./backgroundThread";
@@ -218,6 +236,7 @@ export default function SideThreadPane(props: {
     orchestrationEnvironment.stopWorkflow.permissionAtom(parentRef.environmentId),
   );
   const deleteThread = useAtomCommand(threadEnvironment.delete, { reportFailure: false });
+  const { settleThread } = useThreadActions();
   const interruptTurn = useAtomCommand(threadEnvironment.interruptTurn, { reportFailure: false });
   const stopWorkflowCommand = useAtomCommand(orchestrationEnvironment.stopWorkflow, {
     reportFailure: false,
@@ -378,6 +397,36 @@ export default function SideThreadPane(props: {
           <h2 className="min-w-0 flex-1 truncate text-xs font-medium" dir={textDirection(title)}>
             {title}
           </h2>
+          {shell?.worktreePath?.trim() ? (
+            <SharedTooltipTrigger
+              render={
+                <span
+                  role="img"
+                  aria-label={shell.branch ?? shell.worktreePath}
+                  className="inline-flex size-5 shrink-0 items-center justify-center text-info-foreground/85"
+                >
+                  <FolderGit2Icon className="size-3.5" />
+                </span>
+              }
+              label={
+                <span className="flex max-w-64 flex-col gap-1 text-left">
+                  {shell.branch ? (
+                    <span className="flex min-w-0 items-center gap-1.5" dir="ltr">
+                      <GitBranchIcon aria-hidden className="size-3 shrink-0 opacity-75" />
+                      <span className="truncate font-mono text-[0.71875rem]">{shell.branch}</span>
+                    </span>
+                  ) : null}
+                  <span className="flex min-w-0 items-center gap-1.5" dir="ltr">
+                    <FolderGit2Icon aria-hidden className="size-3 shrink-0 opacity-75" />
+                    <span className="truncate font-mono text-[0.71875rem]">
+                      {formatWorktreePathForDisplay(shell.worktreePath)}
+                    </span>
+                  </span>
+                </span>
+              }
+              side="bottom"
+            />
+          ) : null}
           <SharedTooltipTrigger
             render={
               <Button
@@ -396,15 +445,79 @@ export default function SideThreadPane(props: {
             }
             side="bottom"
           />
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            aria-label={gt`Delete side chat`}
-            disabled={!canOperate || shell === null || deleting}
-            onClick={() => void deleteSideChat()}
-          >
-            <Trash2Icon />
-          </Button>
+          <SharedTooltipTrigger
+            render={
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                aria-label={gt`Settle thread`}
+                disabled={!canOperate || shell === null || shell.settledOverride === "settled"}
+                onClick={() => void settleThread(threadRef)}
+              >
+                <CheckIcon />
+              </Button>
+            }
+            label={gt`Settle thread`}
+            side="bottom"
+          />
+          <Menu>
+            <MenuTrigger
+              render={
+                <Button variant="ghost" size="icon-xs" aria-label={gt`More actions`}>
+                  <EllipsisIcon />
+                </Button>
+              }
+            />
+            <MenuPopup align="end" sideOffset={4} className="w-52">
+              {shell?.branch || shell?.worktreePath?.trim() ? (
+                <>
+                  <div className="flex flex-col gap-0.5 px-2.5 py-1.5 text-[0.6875rem] text-muted-foreground">
+                    {shell.branch ? (
+                      <span className="flex min-w-0 items-center gap-1.5 font-mono" dir="ltr">
+                        <GitBranchIcon aria-hidden className="size-3 shrink-0 opacity-75" />
+                        <span className="truncate">{shell.branch}</span>
+                      </span>
+                    ) : null}
+                    {shell.worktreePath?.trim() ? (
+                      <span className="flex min-w-0 items-center gap-1.5 font-mono" dir="ltr">
+                        <FolderGit2Icon aria-hidden className="size-3 shrink-0 opacity-75" />
+                        <span className="truncate">
+                          {formatWorktreePathForDisplay(shell.worktreePath)}
+                        </span>
+                      </span>
+                    ) : null}
+                  </div>
+                  <MenuSeparator />
+                </>
+              ) : null}
+              <MenuItem
+                onClick={() =>
+                  void copyThreadReference(
+                    threadChipCopyTarget(threadRef, title, configuredHostedAppUrl(), m),
+                    { notifySuccess: true },
+                  )
+                }
+              >
+                <Link2Icon className="size-3.5" />
+                <span>{gt`Copy link`}</span>
+              </MenuItem>
+              {props.onOpenInMainView && thread !== null ? (
+                <MenuItem onClick={props.onOpenInMainView}>
+                  <ArrowUpRightIcon className="size-3.5" />
+                  <span>{gt`Open in main view`}</span>
+                </MenuItem>
+              ) : null}
+              <MenuSeparator />
+              <MenuItem
+                variant="destructive"
+                disabled={!canOperate || shell === null || deleting}
+                onClick={() => void deleteSideChat()}
+              >
+                <Trash2Icon className="size-3.5" />
+                <span>{gt`Delete side chat`}</span>
+              </MenuItem>
+            </MenuPopup>
+          </Menu>
           <Button
             variant="ghost"
             size="icon-xs"
@@ -429,6 +542,12 @@ export default function SideThreadPane(props: {
           }
           trailing={
             <>
+              <ThreadCheckoutBadge
+                branch={shell?.branch ?? null}
+                worktreePath={shell?.worktreePath ?? null}
+                maxWidthClassName="max-w-[8rem]"
+                side="bottom"
+              />
               {subagentStatus !== null ? (
                 <span className="flex shrink-0 items-center gap-1 text-2xs tabular-nums text-muted-foreground">
                   <span

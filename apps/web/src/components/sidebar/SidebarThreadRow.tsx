@@ -30,7 +30,12 @@ import {
   workingDurationShownMs,
 } from "@t3tools/client-runtime/state/models";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { SidebarNestedSubagents, SidebarSubagentsToggle } from "./SidebarNestedSubagents";
+import {
+  SidebarNestedSubagents,
+  SidebarSubagentsCollapsedBadge,
+  SidebarSubagentsToggle,
+  ThreadCheckoutBadge,
+} from "./SidebarNestedSubagents";
 import { secondTick, toServerClock } from "@t3tools/client-runtime/clock";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -878,6 +883,10 @@ type SidebarThreadRowProps = {
   // "folder-multiline" adds the card's top and bottom line items under it.
   // "outline" is a row under a thread group.
   variant: "card" | "slim" | "folder" | "folder-multiline" | "outline";
+  /** For outline rows when boringSidebarEnabled is on and boringSidebarMultilineRows is off. */
+  compactOutline?: boolean | undefined;
+  /** Deletes a nested side chat from its sidebar context menu. */
+  onDeleteSideChat?: ((threadRef: ScopedThreadRef) => void) | undefined;
   /** Outline rows: the last row ends the group's connector line. */
   lastInGroup?: boolean | undefined;
   /** The heading of this row's group is being dragged, and the row moves with it. */
@@ -1393,14 +1402,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       className={cn(
         "min-w-0 text-start text-sm transition-opacity motion-reduce:transition-none",
         sidebarRowItemFlexClassName({ id: "title", form: null, key: "title" }, titleStretches),
-        shouldRecede ? "font-normal" : "font-medium",
+        props.isActive ? "font-medium" : "font-normal",
         isRegeneratingTitle
           ? "relative truncate text-muted-foreground"
           : variant !== "slim"
             ? cn(
                 titleWraps ? "line-clamp-2 break-words whitespace-normal" : "truncate",
                 shouldRecede
-                  ? "text-sidebar-foreground/75 group-hover/sidebar-row:text-sidebar-foreground group-focus-visible/sidebar-row:text-sidebar-foreground"
+                  ? "text-sidebar-foreground/78 group-hover/sidebar-row:text-sidebar-foreground group-focus-visible/sidebar-row:text-sidebar-foreground"
                   : status === "failed" && !isUnread && !isWoke
                     ? "text-sidebar-foreground/95"
                     : "text-sidebar-foreground",
@@ -1507,14 +1516,21 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const nestedSubagents = props.preview ? null : (
     <SidebarNestedSubagents
       threadRef={threadRef}
+      parentBranch={thread.branch}
+      parentWorktreePath={thread.worktreePath}
       onSetSettled={
         props.settlementSupported
           ? (childRef, settled) => (settled ? onSettle : onUnsettle)(childRef)
           : undefined
       }
+      onDeleteSideChat={props.onDeleteSideChat}
     />
   );
   // A preview's sample thread has no family to read.
+  const isCompactRow =
+    variant === "folder" ||
+    variant === "slim" ||
+    (variant === "outline" && props.compactOutline === true);
   const subagentsToggle = props.preview ? null : (
     <SidebarSubagentsToggle
       threadRef={threadRef}
@@ -1522,10 +1538,21 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       // Beside the first line.
       className={cn(
         "inset-y-auto",
-        variant === "card" ? "top-(--sidebar-content-inset) h-5" : "top-1.5 h-6",
-        variant.startsWith("folder") ? "start-5" : variant !== "outline" && "-start-0.5",
+        variant === "card"
+          ? "top-(--sidebar-content-inset) h-5"
+          : isCompactRow
+            ? "top-1 h-6"
+            : "top-1.5 h-6",
+        variant.startsWith("folder")
+          ? "start-2.5"
+          : variant === "outline"
+            ? "start-0.5"
+            : "-start-0.5",
       )}
     />
+  );
+  const subagentsCollapsedBadge = props.preview ? null : (
+    <SidebarSubagentsCollapsedBadge threadRef={threadRef} />
   );
 
   const pinIndicator = showPin ? (
@@ -1905,8 +1932,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
 
   if (variant !== "card") {
     const outline = variant === "outline";
-    const multiline = variant === "folder-multiline" || outline;
-    const inFolder = variant === "folder" || multiline;
+    const inFolderGroup = outline && props.navigationParent?.startsWith("group:folder:") === true;
+    const compactOutline = outline && props.compactOutline === true;
+    const multiline = variant === "folder-multiline" || (outline && !compactOutline);
+    const inFolder = variant === "folder" || multiline || outline;
     // content-visibility clips a box's contents to that box, and an outline row's connector crosses
     // the 1px gap above the row. So an outline row skips its surface, not the whole item. The hint
     // sizes the content box, so the surface's hint leaves out its own block padding.
@@ -1922,7 +1951,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     );
     // Outline rows show no time, so the hover controls take their own room instead of covering
     // the traits at the end of the line.
-    const controlsTakeRoom = outline && "group-any-hover/sidebar-row:static";
+    const controlsTakeRoom = outline && !compactOutline && "group-any-hover/sidebar-row:static";
     // The label only steps aside for a control that takes its place.
     const hoverControlRenders =
       variantAction === "unsnooze"
@@ -1939,29 +1968,15 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           !outline && skipOffscreenClassName,
           sortable?.isDragging && "relative z-20",
           props.followsGroupDrag && "z-20 bg-sidebar",
-          // A dragged row sits at the depth the drop gives it.
-          (props.dragInGroup ?? outline) && "ps-5",
+          // Grouped rows live inside a soft container card with uniform 4px inner inset.
+          (props.dragInGroup ?? outline) && "px-1",
+          outline && props.dragInGroup !== false && props.lastInGroup && "pb-1 mb-1.5",
           outline && "relative",
+          outline &&
+            props.dragInGroup !== false &&
+            cn("am-group-card-row", props.lastInGroup && "am-group-card-last"),
         )}
       >
-        {outline && props.dragInGroup !== false ? (
-          // One opacity group: the rail and the branch share pixels where they meet, and two
-          // translucent lines add up there. It ends at the row surface.
-          <span
-            aria-hidden
-            className={cn(
-              "pointer-events-none absolute start-3 -top-px bottom-0 w-2",
-              "text-sidebar-foreground",
-              props.activeGroup ? "opacity-40" : "opacity-20",
-            )}
-          >
-            {props.lastInGroup ? null : (
-              <span className="absolute inset-y-0 start-0 border-s border-current" />
-            )}
-            {/* Meets the middle of the title line at any interface font size. */}
-            <span className="absolute start-0 top-0 h-[calc(--spacing(4.5)+1px)] w-full rounded-es border-s border-b border-current" />
-          </span>
-        ) : null}
         <ThreadHoverCardTrigger
           card={detailsTooltip}
           disabled={isRenaming || snoozeMenuOpen || sortable?.isDragging || props.preview}
@@ -1987,9 +2002,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 outline && skipOffscreenClassName,
                 multiline
                   ? "flex flex-col justify-center px-2.5 py-1.5"
-                  : "flex h-9 items-center gap-2.5 px-2.5",
-                // Lines titles up with the folder name, past its chevron and icon.
-                outline ? "ps-4" : inFolder && "ps-9",
+                  : "flex h-8 items-center gap-2 px-2",
+                // Unified indentation columns: keeps sibling titles aligned on one vertical edge.
+                outline ? "ps-5" : inFolder && "ps-7",
               )}
               onClick={handleClick}
               onPointerEnter={intentPrefetch.onPointerEnter}
@@ -2021,9 +2036,19 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 ) : null}
               </span>
             )}
-            {outline && shows("projectIcon") ? projectFavicon : null}
+            {outline && !inFolderGroup && shows("projectIcon") ? projectFavicon : null}
             {title}
-            {outline ? (
+            {subagentsCollapsedBadge}
+            {!multiline && (thread.branch || thread.worktreePath) ? (
+              <ThreadCheckoutBadge
+                branch={thread.branch}
+                worktreePath={thread.worktreePath}
+                maxWidthClassName="max-w-[4.5rem]"
+                showTooltip={false}
+                hideDefaultBranch
+              />
+            ) : null}
+            {outline && !compactOutline ? (
               // The title keeps most of the line: a long machine name truncates first.
               <span className="flex max-w-[40%] min-w-0 items-center gap-1.5">
                 {titleLineItems}
@@ -2047,7 +2072,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               <span
                 className={cn(
                   "relative flex h-6 shrink-0 items-center justify-end",
-                  outline ? "-ml-2.5 *:not-empty:ml-2.5" : "ml-auto min-w-8",
+                  outline && !compactOutline ? "-ml-2.5 *:not-empty:ml-2.5" : "ml-auto min-w-8",
                   props.sweepAction !== null && "hidden",
                   jumpHintLabel && JUMP_HINT_SLOT_CLASS_NAME,
                 )}
@@ -2059,7 +2084,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                     // Snooze and Settle are wider than the time, so they take its place instead of
                     // covering the title. Hidden, it must not take their clicks.
                     hoverControlRenders &&
-                      ((variantAction === "settle" && showSnoozeButton) || outline) &&
+                      ((variantAction === "settle" && showSnoozeButton) ||
+                        (outline && !compactOutline)) &&
                       "group-any-hover/sidebar-row:pointer-events-none group-any-hover/sidebar-row:absolute group-any-hover/sidebar-row:right-0",
                     // The open menu takes the row's hover, so it holds the label where hover put it.
                     snoozeMenuOpen && "pointer-events-none absolute right-0 opacity-0",
@@ -2085,9 +2111,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                       )}
                     >
                       <TopStatusIcon icon={topStatus.icon} />
-                      {outline ? null : topStatus.label}
+                      {(outline && !compactOutline) || status === "working"
+                        ? null
+                        : topStatus.label}
                     </span>
-                  ) : outline ? null : (
+                  ) : outline && !compactOutline ? null : (
                     <span className="text-xs">
                       <RelativeTimeLabel
                         timestamp={
