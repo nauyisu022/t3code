@@ -4118,7 +4118,7 @@ export default function Sidebar({
         )}
         fixedHeader={
           <SidebarGroup
-            className="z-[1]"
+            className="z-[1] -mt-1.5 pt-0 pb-1"
             onBlur={(event) => {
               const next = event.relatedTarget;
               if (

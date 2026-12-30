@@ -278,7 +278,7 @@ export function SidebarStatusStrip({
   const headingLabel = isZh ? `活跃任务 · ${totalActive}` : `Active · ${totalActive}`;
 
   return (
-    <div className="am-focus-tray mt-1.5 flex flex-col gap-0.5 rounded-lg p-1.5 text-xs">
+    <div className="am-focus-tray mt-1 flex flex-col gap-0.5 rounded-lg p-1.5 text-xs">
       <button
         type="button"
         aria-expanded={!collapsed}
