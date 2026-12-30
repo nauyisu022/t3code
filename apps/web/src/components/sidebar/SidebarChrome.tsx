@@ -6,6 +6,7 @@ import {
   BookmarkIcon,
   ChartNoAxesColumnIcon,
   ChevronDownIcon,
+  CircleCheckIcon,
   RotateCcwIcon,
   MinusIcon,
   PlusIcon,
@@ -20,12 +21,15 @@ import { Link, useLocation, useNavigate, useRouter } from "@tanstack/react-route
 
 import { useAtomValue } from "@effect/atom-react";
 import { secondTick, toServerClock } from "@t3tools/client-runtime/clock";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   formatWorkingDurationLabel,
   workingDurationShownMs,
 } from "@t3tools/client-runtime/state/models";
-import { resolveThreadListRowStatus } from "@t3tools/client-runtime/state/thread-status";
+import {
+  hasUnseenCompletion,
+  resolveThreadListRowStatus,
+} from "@t3tools/client-runtime/state/thread-status";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
@@ -39,9 +43,10 @@ import {
   type HistoryDirection,
 } from "../../navigationHistory";
 import { useProjects, useThreadShells } from "../../state/entities";
+import { useUiStateStore } from "../../uiStateStore";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { visibleClock } from "~/lib/visibleClock";
-import { resolveWorkingStartedAt } from "../Sidebar.logic";
+import { resolveThreadLastVisitedAt, resolveWorkingStartedAt } from "../Sidebar.logic";
 import { hasMcpFailuresAtom } from "../../state/presentation";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { useWrappedUnopened } from "../../state/wrappedNotice";
@@ -225,6 +230,7 @@ export function SidebarStatusStrip({
   const route = useThreadRouteTarget();
   const shells = useThreadShells();
   const projects = useProjects();
+  const localLastVisitedAtById = useUiStateStore((state) => state.threadLastVisitedAtById);
   const [collapsed, setCollapsed] = useState(false);
 
   const projectLabelByKey = useMemo(() => {
@@ -241,15 +247,21 @@ export function SidebarStatusStrip({
 
   const running: Array<(typeof shells)[number]> = [];
   const needsYou: Array<(typeof shells)[number]> = [];
+  const unreadDone: Array<(typeof shells)[number]> = [];
   for (const shell of shells) {
-    if (shell.archivedAt !== null) continue;
+    if (shell.archivedAt !== null || shell.settledOverride === "settled") continue;
     if (
       memberProjectKeys !== undefined &&
       !memberProjectKeys.has(`${shell.environmentId}:${shell.projectId}`)
     ) {
       continue;
     }
-    const status = resolveThreadListRowStatus(shell);
+    const lastVisitedAt = resolveThreadLastVisitedAt(
+      shell.lastVisitedAt,
+      localLastVisitedAtById[scopedThreadKey(scopeThreadRef(shell.environmentId, shell.id))],
+    );
+    const row = { ...shell, lastVisitedAt };
+    const status = resolveThreadListRowStatus(row);
     if (status === "preparing" || status === "working") {
       running.push(shell);
     } else if (
@@ -259,10 +271,12 @@ export function SidebarStatusStrip({
       status === "request"
     ) {
       needsYou.push(shell);
+    } else if (status === "ready" && hasUnseenCompletion(row)) {
+      unreadDone.push(shell);
     }
   }
 
-  const totalActive = needsYou.length + running.length;
+  const totalActive = needsYou.length + running.length + unreadDone.length;
   if (totalActive === 0) return null;
 
   const currentId = route?.kind === "server" ? route.threadRef.threadId : null;
@@ -275,29 +289,46 @@ export function SidebarStatusStrip({
   };
 
   const needsYouLabel = gt`Needs you`;
+  const doneLabel = isZh ? "已完成" : gt`Done`;
   const headingLabel = isZh ? `活跃任务 · ${totalActive}` : `Active · ${totalActive}`;
 
   return (
-    <div className="am-focus-tray mt-1 flex flex-col gap-0.5 rounded-lg p-1.5 text-xs">
+    <div className="am-focus-tray mt-1 flex flex-col gap-1 rounded-lg p-2 text-xs">
       <button
         type="button"
         aria-expanded={!collapsed}
         onClick={() => setCollapsed((prev) => !prev)}
-        className="flex h-5 w-full cursor-pointer items-center gap-1.5 rounded px-1 text-left outline-none hover:bg-sidebar-row-hover/60 focus-visible:ring-2 focus-visible:ring-ring"
+        className="flex h-5 w-full shrink-0 cursor-pointer items-center gap-1.5 rounded px-1 text-left outline-none hover:bg-sidebar-row-hover/60 focus-visible:ring-2 focus-visible:ring-ring"
       >
         <span
           aria-hidden
           className={cn(
             "size-1.5 shrink-0 rounded-full",
-            needsYou.length > 0 ? "bg-warning-foreground" : "bg-info-foreground am-pulse-dot",
+            needsYou.length > 0
+              ? "bg-warning-foreground"
+              : running.length > 0
+                ? "bg-info-foreground am-pulse-dot"
+                : "bg-success-foreground",
           )}
         />
-        <span className="text-[0.6875rem] font-semibold tracking-[0.01em] text-info-foreground tabular-nums">
+        <span
+          className={cn(
+            "text-[0.6875rem] font-semibold tracking-[0.01em] tabular-nums",
+            running.length > 0 || needsYou.length > 0
+              ? "text-info-foreground"
+              : "text-success-foreground",
+          )}
+        >
           {headingLabel}
         </span>
         {needsYou.length > 0 ? (
           <span className="text-[0.6875rem] font-medium text-warning-foreground tabular-nums">
             · {needsYouLabel} {needsYou.length}
+          </span>
+        ) : null}
+        {unreadDone.length > 0 && (running.length > 0 || needsYou.length > 0) ? (
+          <span className="text-[0.6875rem] font-medium text-success-foreground tabular-nums">
+            · {doneLabel} {unreadDone.length}
           </span>
         ) : null}
         <ChevronDownIcon
@@ -310,7 +341,7 @@ export function SidebarStatusStrip({
       </button>
 
       {!collapsed ? (
-        <div className="flex max-h-36 flex-col gap-0.5 overflow-y-auto pt-0.5">
+        <div className="flex max-h-56 flex-col gap-1 overflow-y-auto pt-0.5">
           {needsYou.map((shell) => {
             const key = `${shell.environmentId}:${shell.id}`;
             const projectName = projectLabelByKey.get(`${shell.environmentId}:${shell.projectId}`);
@@ -321,13 +352,16 @@ export function SidebarStatusStrip({
                 type="button"
                 onClick={() => openShell(shell)}
                 className={cn(
-                  "am-focus-tray-item flex h-6.5 w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-1.5 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                  "am-focus-tray-item flex h-7 w-full min-w-0 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                   isActive && "am-focus-tray-item-active",
                 )}
               >
                 <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-warning-foreground" />
                 {projectName ? (
-                  <span className="am-focus-tray-proj max-w-16 shrink-0 truncate rounded px-1 py-0.5 text-[0.625rem] leading-none font-medium text-sidebar-muted-foreground">
+                  <span
+                    title={projectName}
+                    className="am-focus-tray-proj max-w-22 shrink-0 truncate rounded px-1.5 py-0.5 text-[0.65625rem] leading-none font-medium text-sidebar-muted-foreground"
+                  >
                     {projectName}
                   </span>
                 ) : null}
@@ -351,13 +385,16 @@ export function SidebarStatusStrip({
                 type="button"
                 onClick={() => openShell(shell)}
                 className={cn(
-                  "am-focus-tray-item flex h-6.5 w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-1.5 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                  "am-focus-tray-item flex h-7 w-full min-w-0 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                   isActive && "am-focus-tray-item-active",
                 )}
               >
                 <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-info-foreground" />
                 {projectName ? (
-                  <span className="am-focus-tray-proj max-w-16 shrink-0 truncate rounded px-1 py-0.5 text-[0.625rem] leading-none font-medium text-sidebar-muted-foreground">
+                  <span
+                    title={projectName}
+                    className="am-focus-tray-proj max-w-22 shrink-0 truncate rounded px-1.5 py-0.5 text-[0.65625rem] leading-none font-medium text-sidebar-muted-foreground"
+                  >
                     {projectName}
                   </span>
                 ) : null}
@@ -365,6 +402,41 @@ export function SidebarStatusStrip({
                   {shell.title}
                 </span>
                 <FocusTrayElapsed environmentId={shell.environmentId} startedAt={startedAt} />
+              </button>
+            );
+          })}
+          {unreadDone.map((shell) => {
+            const key = `${shell.environmentId}:${shell.id}`;
+            const projectName = projectLabelByKey.get(`${shell.environmentId}:${shell.projectId}`);
+            const isActive = currentId === shell.id;
+            return (
+              <button
+                key={key}
+                type="button"
+                onClick={() => openShell(shell)}
+                className={cn(
+                  "am-focus-tray-item flex h-7 w-full min-w-0 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                  isActive && "am-focus-tray-item-active",
+                )}
+              >
+                <CircleCheckIcon
+                  aria-hidden
+                  className="size-3 shrink-0 text-success-foreground"
+                />
+                {projectName ? (
+                  <span
+                    title={projectName}
+                    className="am-focus-tray-proj max-w-22 shrink-0 truncate rounded px-1.5 py-0.5 text-[0.65625rem] leading-none font-medium text-sidebar-muted-foreground"
+                  >
+                    {projectName}
+                  </span>
+                ) : null}
+                <span className="min-w-0 flex-1 truncate text-xs font-medium text-sidebar-foreground">
+                  {shell.title}
+                </span>
+                <span className="shrink-0 text-[0.6875rem] font-medium text-success-foreground">
+                  {doneLabel}
+                </span>
               </button>
             );
           })}
