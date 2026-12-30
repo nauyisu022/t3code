@@ -1,0 +1,37 @@
+// @ts-nocheck -- throwaway e2e proof
+import * as CP from "node:child_process"; import * as FS from "node:fs"; import * as P from "node:path"; import { it } from "vite-plus/test";
+import { out, sleep, startServer } from "./e2eSrv.ts"; import * as D from "./e2eDesk.ts"; import * as K from "./e2eKit.ts"; import * as W from "./e2eWs.ts";
+const L = K.LABEL, PART = L.split("-")[1], COMPOSER = '[contenteditable="true"]';
+const acp = { e2e: { driver: "acpRegistry", displayName: "E2E", enabled: true, config: { source: "local", commandPath: process.execPath, commandArgs: [P.join(import.meta.dirname, "e2eAgent.mjs")] } } };
+const hide = (name) => { for (const f of CP.spawnSync("where", [name], { encoding: "utf8" }).stdout.split(/\r?\n/).filter(Boolean)) { CP.spawnSync("takeown", ["/f", f]); CP.spawnSync("icacls", [f, "/grant", "Administrators:F"]); try { FS.renameSync(f, `${f}.off`); out(`${L} hid ${f}`); } catch (e) { out(`${L} could not hide ${f} ${e.code}`); } } };
+it("settle script against a reopened thread on Windows", async () => {
+  D.os(); W.dropGitEnv(); for (const k of Object.keys(process.env)) if (/^(PSModulePath|PSExecutionPolicyPreference)$/i.test(k)) delete process.env[k];
+  const root = K.tmp("settle"), home = P.join(root, "home"), proj = K.repo(P.join(root, "acme")), log = P.join(root, "ran.txt"), shells = P.join(root, "shells.txt"), delayFile = P.join(root, "delay.txt"), js = P.join(root, "settle.mjs");
+  FS.writeFileSync(js, `import fs from "node:fs"; fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ t: Date.now(), cwd: process.cwd() }) + "\\n"); fs.rmSync("unsaved.txt", { force: true });`); FS.writeFileSync(log, ""); FS.writeFileSync(shells, ""); FS.writeFileSync(delayFile, "4000");
+  // A slow startup file, like conda or a prompt theme in a real profile.
+  const docs = CP.execFileSync("powershell", ["-NoProfile", "-Command", "[Environment]::GetFolderPath('MyDocuments')"], { encoding: "utf8" }).trim(); const pre = PART === 'noline' ? 'Remove-Module PSReadLine -ErrorAction SilentlyContinue; ' : '', eat = PART === 'eat' ? "; $null = [Console]::ReadLine()" : ''; const prof = pre + `Add-Content '${shells}' "$($PSVersionTable.PSVersion) PSReadLine=$([int][bool](Get-Module PSReadLine)) start $([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())"; Start-Sleep -Milliseconds ([int](Get-Content '${delayFile}'))${eat}; Add-Content '${shells}' "$($PSVersionTable.PSVersion) ready $([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())"\r\n`;
+  for (const d of ["PowerShell", "WindowsPowerShell"]) { FS.mkdirSync(P.join(docs, d), { recursive: true }); FS.writeFileSync(P.join(docs, d, "profile.ps1"), prof); }
+  const settings = { providerInstances: acp, defaultProjectScripts: [{ id: "teardown", name: "Teardown", command: PART === "core" ? `node "${js}"` : `# caf\u00e9 it's \u2019 "quoted"\n${"# padding line to make this script long, 0123456789\n".repeat(120)}$t = @'\nna\u00efve 'x'\n\u2019 two\n'@\n[IO.File]::WriteAllText('${root}\\text.txt', $t)\nnode "${js}"`, icon: "configure", runOnWorktreeCreate: false, runOnSettle: true }] };
+  FS.mkdirSync(P.join(home, "userdata"), { recursive: true }); FS.writeFileSync(P.join(home, "userdata", "settings.json"), JSON.stringify(settings));
+  let desk, srv, origin; if (PART === "app") { D.build(L); desk = await D.launch(root, settings); await desk.onboarded(); await K.size(desk, 1100, 700); origin = desk.state().origin; } else { srv = await startServer(home); origin = srv.origin; }
+  try {
+    D.deskCli(home, ["project", "add", proj]); const ws = await W.connect(home, origin), pid = W.projectId(home, FS.realpathSync.native(proj));
+    const cmd = (type, threadId, x = {}) => ws.call("orchestration.dispatchCommand", { type, commandId: W.uid(), threadId, ...x }); const settle = (t) => cmd("thread.settle", t), unsettle = (t) => cmd("thread.unsettle", t, { reason: "user" });
+    const done = (t) => K.until(() => W.recs(home, "runs", t).at(-1)?.status === "completed" && W.worktree(home, t), 60_000, "run done");
+    const mk = async (title, existing) => { const threadId = W.uid(); if (existing) await ws.call("orchestration.launchThread", { commandId: W.uid(), threadId, projectId: pid, title, modelSelection: { instanceId: "e2e", model: "reply-1" }, runtimeMode: "full-access", interactionMode: "default", workspaceStrategy: { type: "existing_worktree", worktreePath: existing }, initialMessage: { messageId: W.uid(), text: "Go", attachments: [] } }); else await W.launch(ws, pid, { threadId, title, provider: "e2e", model: "reply-1" }); await done(threadId); const wt = W.worktree(home, threadId); FS.writeFileSync(P.join(wt, "unsaved.txt"), "work"); return { id: threadId, wt }; };
+    const ran = () => FS.readFileSync(log, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)); const starts = () => FS.readFileSync(shells, "utf8").split(/\r?\n/).filter(Boolean).map((l) => l.replace(" PSReadLine=", "/PSReadLine=").split(" "));
+    const WAIT = 9500; const report = (name, x, r0, s0, t0, tAct) => { const r = ran().slice(r0), s = starts().slice(s0); out(`${L} RESULT ${name}: script ran ${r.length} time(s)${r.map((e) => ` +${e.t - t0} ms in ${e.cwd.toLowerCase() === x.wt.toLowerCase() ? "own worktree" : P.basename(e.cwd)}`)}, unsaved.txt ${FS.existsSync(P.join(x.wt, "unsaved.txt")) ? "kept" : "DELETED"}, changed at +${tAct ? tAct - t0 : "-"} ms, shell ${s.map(([v, w, t]) => `${v} ${w} +${t - t0}`).join(", ") || "none seen"}`); };
+    const one = async (name, x, act, at, wait = WAIT) => { const r0 = ran().length, s0 = starts().length, t0 = Date.now(); await settle(x.id); let tAct; if (act) { await sleep(Math.max(0, at - (Date.now() - t0))); await act(); tAct = Date.now(); } await sleep(wait); report(name, x, r0, s0, t0, tAct); };
+    const step = async (n, f) => { try { await f(); } catch (e) { out(`${L} STOPPED ${n}: ${String(e.stack ?? e).slice(0, 900)}`); } };
+    const core = async (tag, at) => {
+      await step("nothing", async () => { await one(`${tag} nothing changes`, await mk("plain"), null); });
+      await step("reopen", async () => { const x = await mk("reopened"); await one(`${tag} reopened while the shell starts`, x, () => unsettle(x.id), at); FS.writeFileSync(P.join(x.wt, "unsaved.txt"), "work"); await one(`${tag} the same thread settled again later`, x, null); });
+    };
+    if (PART !== "p7") hide("pwsh");
+    if (PART === "eat") { const x = await mk("eaten"); await one("shell profile reads a line, reopened meanwhile", x, () => unsettle(x.id), 2000); const y = await mk("eaten 2"); await one("shell profile reads a line, nothing changes", y, null); }
+    else await core("shell", 2000);
+    if (PART === "core") { await step("move", async () => { const x = await mk("moved"), to = P.join(root, "moved-to"); K.git(proj, "worktree", "add", "-q", "-b", "moved-to", to); FS.writeFileSync(P.join(to, "unsaved.txt"), "work"); await one("shell moved to another worktree", x, () => cmd("thread.metadata.update", x.id, { worktreePath: to, branch: "moved-to" }), 2000); }); }
+    const tx = P.join(root, "text.txt"); out(`${L} text ${FS.existsSync(tx) ? JSON.stringify(FS.readFileSync(tx, "utf8")) : "none"}`); out(`${L} log ${srv.text().split("\n").filter((l) => /settle script|not written/i.test(l)).slice(-3).join(" | ").slice(0, 500) || "nothing"}`);
+    ws.close(); out(`${L} done`);
+  } finally { if (desk) await desk.close(); if (srv) await srv.stop(); }
+}, 1_200_000);
