@@ -22,10 +22,12 @@ import { Link, useLocation, useNavigate, useRouter } from "@tanstack/react-route
 import { useAtomValue } from "@effect/atom-react";
 import { secondTick, toServerClock } from "@t3tools/client-runtime/clock";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
 import {
   formatWorkingDurationLabel,
   workingDurationShownMs,
 } from "@t3tools/client-runtime/state/models";
+import { resolveThreadActivityTimestamp } from "@t3tools/client-runtime/state/thread-sort";
 import {
   hasUnseenCompletion,
   resolveThreadListRowStatus,
@@ -33,6 +35,7 @@ import {
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
+import { useNowMinute } from "../../hooks/useNowMinute";
 import { useThreadRouteTarget } from "../../hooks/useThreadRouteTarget";
 import { isHomeDraftOpen } from "../../homeDraft";
 import { shortcutLabelForCommand } from "../../keybindings";
@@ -230,6 +233,9 @@ export function SidebarStatusStrip({
   const route = useThreadRouteTarget();
   const shells = useThreadShells();
   const projects = useProjects();
+  const messages = useMessages();
+  const nowMinute = useNowMinute();
+  const nowMs = Date.parse(`${nowMinute}:00.000Z`);
   const localLastVisitedAtById = useUiStateStore((state) => state.threadLastVisitedAtById);
   const [collapsed, setCollapsed] = useState(false);
 
@@ -275,6 +281,12 @@ export function SidebarStatusStrip({
       unreadDone.push(shell);
     }
   }
+
+  const activityMs = (shell: (typeof shells)[number]) =>
+    Date.parse(resolveThreadActivityTimestamp(shell) ?? shell.updatedAt ?? shell.createdAt) || 0;
+  needsYou.sort((a, b) => activityMs(b) - activityMs(a));
+  unreadDone.sort((a, b) => activityMs(b) - activityMs(a));
+  running.sort((a, b) => activityMs(b) - activityMs(a));
 
   const totalActive = needsYou.length + running.length + unreadDone.length;
   if (totalActive === 0) return null;
@@ -374,6 +386,48 @@ export function SidebarStatusStrip({
               </button>
             );
           })}
+          {unreadDone.map((shell) => {
+            const key = `${shell.environmentId}:${shell.id}`;
+            const projectName = projectLabelByKey.get(`${shell.environmentId}:${shell.projectId}`);
+            const isActive = currentId === shell.id;
+            const completedAt = resolveThreadActivityTimestamp(shell) ?? shell.updatedAt;
+            const timeText = completedAt
+              ? formatCompactRelativeTime(completedAt, messages, nowMs)
+              : doneLabel;
+            return (
+              <button
+                key={key}
+                type="button"
+                onClick={() => openShell(shell)}
+                className={cn(
+                  "am-focus-tray-item flex h-7 w-full min-w-0 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                  isActive && "am-focus-tray-item-active",
+                )}
+              >
+                <CircleCheckIcon
+                  aria-hidden
+                  className="size-3 shrink-0 text-success-foreground"
+                />
+                {projectName ? (
+                  <span
+                    title={projectName}
+                    className="am-focus-tray-proj max-w-22 shrink-0 truncate rounded px-1.5 py-0.5 text-[0.65625rem] leading-none font-medium text-sidebar-muted-foreground"
+                  >
+                    {projectName}
+                  </span>
+                ) : null}
+                <span className="min-w-0 flex-1 truncate text-xs font-medium text-sidebar-foreground">
+                  {shell.title}
+                </span>
+                <span
+                  title={doneLabel}
+                  className="shrink-0 text-[0.6875rem] font-medium tabular-nums text-success-foreground"
+                >
+                  {timeText}
+                </span>
+              </button>
+            );
+          })}
           {running.map((shell) => {
             const key = `${shell.environmentId}:${shell.id}`;
             const projectName = projectLabelByKey.get(`${shell.environmentId}:${shell.projectId}`);
@@ -402,41 +456,6 @@ export function SidebarStatusStrip({
                   {shell.title}
                 </span>
                 <FocusTrayElapsed environmentId={shell.environmentId} startedAt={startedAt} />
-              </button>
-            );
-          })}
-          {unreadDone.map((shell) => {
-            const key = `${shell.environmentId}:${shell.id}`;
-            const projectName = projectLabelByKey.get(`${shell.environmentId}:${shell.projectId}`);
-            const isActive = currentId === shell.id;
-            return (
-              <button
-                key={key}
-                type="button"
-                onClick={() => openShell(shell)}
-                className={cn(
-                  "am-focus-tray-item flex h-7 w-full min-w-0 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                  isActive && "am-focus-tray-item-active",
-                )}
-              >
-                <CircleCheckIcon
-                  aria-hidden
-                  className="size-3 shrink-0 text-success-foreground"
-                />
-                {projectName ? (
-                  <span
-                    title={projectName}
-                    className="am-focus-tray-proj max-w-22 shrink-0 truncate rounded px-1.5 py-0.5 text-[0.65625rem] leading-none font-medium text-sidebar-muted-foreground"
-                  >
-                    {projectName}
-                  </span>
-                ) : null}
-                <span className="min-w-0 flex-1 truncate text-xs font-medium text-sidebar-foreground">
-                  {shell.title}
-                </span>
-                <span className="shrink-0 text-[0.6875rem] font-medium text-success-foreground">
-                  {doneLabel}
-                </span>
               </button>
             );
           })}
