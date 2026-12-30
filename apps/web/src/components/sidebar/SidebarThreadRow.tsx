@@ -1516,8 +1516,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const nestedSubagents = props.preview ? null : (
     <SidebarNestedSubagents
       threadRef={threadRef}
-      parentBranch={thread.branch}
-      parentWorktreePath={thread.worktreePath}
+      parentBranch={props.project?.isScratch ? null : thread.branch}
+      parentWorktreePath={props.project?.isScratch ? null : thread.worktreePath}
       onSetSettled={
         props.settlementSupported
           ? (childRef, settled) => (settled ? onSettle : onUnsettle)(childRef)
@@ -2039,10 +2039,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             {outline && !inFolderGroup && shows("projectIcon") ? projectFavicon : null}
             {title}
             {subagentsCollapsedBadge}
-            {!multiline && (thread.branch || thread.worktreePath) ? (
+            {!multiline && !props.project?.isScratch && (thread.branch || worktreePath) ? (
               <ThreadCheckoutBadge
                 branch={thread.branch}
-                worktreePath={thread.worktreePath}
+                worktreePath={worktreePath}
                 maxWidthClassName="max-w-[4.5rem]"
                 showTooltip={false}
                 hideDefaultBranch

@@ -58,6 +58,12 @@ import { formatWorktreePathForDisplay } from "~/worktreeCleanup";
 import { resolveThreadLastVisitedAt } from "../Sidebar.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
+export function isScratchWorktreePath(worktreePath: string | null | undefined): boolean {
+  const wt = worktreePath?.trim();
+  if (!wt) return false;
+  return /(?:^|[\\/])\.t3[\\/]scratch(?:[\\/]|$)/i.test(wt);
+}
+
 function checkoutWorktreeLeaf(worktreePath: string): string {
   const parts = worktreePath.split(/[\\/]/).filter(Boolean);
   return parts.at(-1) ?? worktreePath;
@@ -114,7 +120,8 @@ export function ThreadCheckoutBadge({
   readonly showTooltip?: boolean | undefined;
   readonly hideDefaultBranch?: boolean | undefined;
 }) {
-  const wt = worktreePath?.trim() || null;
+  const rawWt = worktreePath?.trim() || null;
+  const wt = rawWt && !isScratchWorktreePath(rawWt) ? rawWt : null;
   if (!branch && !wt) return null;
   if (hideDefaultBranch && !wt && isDefaultBranchName(branch)) return null;
   const text = branch ?? (wt ? checkoutWorktreeLeaf(wt) : "");
@@ -684,12 +691,17 @@ function ChildRow({
   const sideChat = shell.lineage.sideChat === true;
   const isSettled = shell.settledOverride === "settled";
   const settleLabel = isSettled ? gt`Un-settle thread` : gt`Settle thread`;
-  const normalizedWt = shell.worktreePath?.trim() || null;
-  const normalizedParentWt = parentWorktreePath?.trim() || null;
-  const hasCheckoutInfo = Boolean(shell.branch || normalizedWt);
+  const rawWt = shell.worktreePath?.trim() || null;
+  const isScratchWt = isScratchWorktreePath(rawWt);
+  const normalizedWt = rawWt && !isScratchWt ? rawWt : null;
+  const rawParentWt = parentWorktreePath?.trim() || null;
+  const normalizedParentWt =
+    rawParentWt && !isScratchWorktreePath(rawParentWt) ? rawParentWt : null;
+  const visibleBranch = isScratchWt ? null : shell.branch;
+  const hasCheckoutInfo = Boolean(visibleBranch || normalizedWt);
   const checkoutDiffers =
     normalizedWt !== normalizedParentWt ||
-    (shell.branch !== null && shell.branch !== parentBranch);
+    (visibleBranch !== null && visibleBranch !== parentBranch);
   const relativeTime =
     sideChat && onSetSettled ? (
       <ChildRelativeTime timestamp={resolveThreadActivityTimestamp(shell)} />
@@ -795,7 +807,7 @@ function ChildRow({
         <SharedTooltipTrigger
           side="right"
           disabled={!hasCheckoutInfo}
-          label={<CheckoutTooltipBody branch={shell.branch} worktreePath={normalizedWt} />}
+          label={<CheckoutTooltipBody branch={visibleBranch} worktreePath={normalizedWt} />}
           render={
             <button
               type="button"
@@ -832,9 +844,9 @@ function ChildRow({
           <span className="min-w-0 flex-1 truncate">{shell.title}</span>
           {hasCheckoutInfo && checkoutDiffers ? (
             <ThreadCheckoutBadge
-              branch={shell.branch}
+              branch={visibleBranch}
               worktreePath={normalizedWt}
-              maxWidthClassName="max-w-[5rem]"
+              maxWidthClassName="max-w-[4.5rem]"
               showTooltip={false}
             />
           ) : null}

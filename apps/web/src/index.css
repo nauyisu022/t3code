@@ -3213,6 +3213,23 @@ button[data-sidebar-row$=":settled"]:hover {
 .am-checkout-worktree {
   color: color-mix(in srgb, var(--info-foreground) 84%, transparent);
 }
+/* Dynamic active-task focus tray (Scheme 2) */
+.am-focus-tray {
+  background-color: color-mix(in srgb, var(--info-foreground) 5.5%, transparent);
+  border: 1px solid color-mix(in srgb, var(--info-foreground) 16%, transparent);
+}
+.am-focus-tray-item {
+  background-color: color-mix(in srgb, var(--background) 62%, transparent);
+}
+.am-focus-tray-item:hover {
+  background-color: color-mix(in srgb, var(--background) 92%, transparent);
+}
+.am-focus-tray-item-active {
+  background-color: color-mix(in srgb, var(--info-foreground) 12%, var(--background));
+}
+.am-focus-tray-proj {
+  background-color: color-mix(in srgb, var(--sidebar-foreground) 6%, transparent);
+}
 .am-pulse-dot {
   animation: am-pulse 1.6s ease-in-out infinite;
 }

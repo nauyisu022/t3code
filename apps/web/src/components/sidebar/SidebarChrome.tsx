@@ -5,6 +5,7 @@ import {
   BookmarkCheckIcon,
   BookmarkIcon,
   ChartNoAxesColumnIcon,
+  ChevronDownIcon,
   RotateCcwIcon,
   MinusIcon,
   PlusIcon,
@@ -13,13 +14,19 @@ import {
   GiftIcon,
   XIcon,
 } from "lucide-react";
-import { memo, type ReactNode, useState } from "react";
-import { T, useGT } from "gt-react";
+import { memo, type ReactNode, useMemo, useState, useSyncExternalStore } from "react";
+import { T, useGT, useMessages } from "gt-react";
 import { Link, useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 
 import { useAtomValue } from "@effect/atom-react";
+import { secondTick, toServerClock } from "@t3tools/client-runtime/clock";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  formatWorkingDurationLabel,
+  workingDurationShownMs,
+} from "@t3tools/client-runtime/state/models";
 import { resolveThreadListRowStatus } from "@t3tools/client-runtime/state/thread-status";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
 import { useThreadRouteTarget } from "../../hooks/useThreadRouteTarget";
@@ -31,7 +38,10 @@ import {
   useCanNavigateHistory,
   type HistoryDirection,
 } from "../../navigationHistory";
-import { useThreadShells } from "../../state/entities";
+import { useProjects, useThreadShells } from "../../state/entities";
+import { useOwnerWindow } from "~/lib/ownerWindow";
+import { visibleClock } from "~/lib/visibleClock";
+import { resolveWorkingStartedAt } from "../Sidebar.logic";
 import { hasMcpFailuresAtom } from "../../state/presentation";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { useWrappedUnopened } from "../../state/wrappedNotice";
@@ -173,19 +183,62 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
   );
 });
 
+function FocusTrayElapsed({
+  environmentId,
+  startedAt,
+}: {
+  environmentId: EnvironmentId;
+  startedAt: string | null;
+}) {
+  const startedMs = startedAt !== null ? Date.parse(startedAt) : Number.NaN;
+  const messages = useMessages();
+  const clock = visibleClock(secondTick, useOwnerWindow());
+  const readShownMs = () =>
+    Number.isNaN(startedMs)
+      ? 0
+      : workingDurationShownMs(toServerClock(environmentId, secondTick.getSnapshot()) - startedMs);
+  const shownMs = useSyncExternalStore(clock.subscribe, readShownMs, readShownMs);
+  if (Number.isNaN(startedMs)) return null;
+  return (
+    <span className="shrink-0 font-mono text-[0.6875rem] tabular-nums text-info-foreground">
+      {formatWorkingDurationLabel(shownMs, messages)}
+    </span>
+  );
+}
+
+/**
+ * Dynamic active-task focus tray (Scheme 2). Renders directly below the search bar only when
+ * threads are running or need attention, and collapses cleanly to 0px while idle.
+ */
 export function SidebarStatusStrip({
-  totalCount,
+  totalCount: _totalCount,
   memberProjectKeys,
-  popoutWorkspace,
+  popoutWorkspace: _popoutWorkspace,
 }: {
   totalCount: number;
   memberProjectKeys?: ReadonlySet<string> | undefined;
   popoutWorkspace?: ProjectPopout | undefined;
 }) {
   const gt = useGT();
+  const isZh = gt`Copy path` === "复制路径";
   const navigate = useNavigate();
   const route = useThreadRouteTarget();
   const shells = useThreadShells();
+  const projects = useProjects();
+  const [collapsed, setCollapsed] = useState(false);
+
+  const projectLabelByKey = useMemo(() => {
+    const map = new Map<string, string>();
+    const noProjectLabel = gt`No project`;
+    for (const project of projects) {
+      map.set(
+        `${project.environmentId}:${project.id}`,
+        project.isScratch ? noProjectLabel : project.title,
+      );
+    }
+    return map;
+  }, [projects, gt]);
+
   const running: Array<(typeof shells)[number]> = [];
   const needsYou: Array<(typeof shells)[number]> = [];
   for (const shell of shells) {
@@ -208,94 +261,115 @@ export function SidebarStatusStrip({
       needsYou.push(shell);
     }
   }
+
+  const totalActive = needsYou.length + running.length;
+  if (totalActive === 0) return null;
+
   const currentId = route?.kind === "server" ? route.threadRef.threadId : null;
-  const jumpToNext = (list: ReadonlyArray<(typeof shells)[number]>) => {
-    if (list.length === 0) return;
-    const currentIdx = currentId ? list.findIndex((t) => t.id === currentId) : -1;
-    const next = list[(currentIdx + 1) % list.length]!;
-    const ref = scopeThreadRef(next.environmentId, next.id);
+  const openShell = (shell: (typeof shells)[number]) => {
+    const ref = scopeThreadRef(shell.environmentId, shell.id);
     void navigate({
       to: "/$environmentId/$threadId",
-      params: buildThreadRouteParams(resolveThreadOpenRoute(ref, next.source, false)),
+      params: buildThreadRouteParams(resolveThreadOpenRoute(ref, shell.source, false)),
     });
   };
-  const workingLabel = gt({ context: "thread status" })`Working`;
-  const needsYouLabel = gt`Needs you`;
-  const totalLabel = gt`Threads`;
-  const renderListTooltip = (heading: string, list: ReadonlyArray<(typeof shells)[number]>) =>
-    list.length === 0 ? (
-      <span>{heading}</span>
-    ) : (
-      <span className="flex max-w-60 flex-col gap-1">
-        <span className="font-medium">{heading}</span>
-        {list.slice(0, 6).map((shell) => (
-          <span key={`${shell.environmentId}:${shell.id}`} className="truncate opacity-80">
-            {shell.title}
-          </span>
-        ))}
-        {list.length > 6 ? <span className="opacity-65">+{list.length - 6}</span> : null}
-      </span>
-    );
 
-  const hasActivity = running.length > 0 || needsYou.length > 0;
+  const needsYouLabel = gt`Needs you`;
+  const headingLabel = isZh ? `活跃任务 · ${totalActive}` : `Active · ${totalActive}`;
 
   return (
-    <div className="am-status-strip mt-1 flex min-h-6 items-center gap-1.5 px-1.5 text-xs tabular-nums">
-      {running.length > 0 ? (
-        <SharedTooltipTrigger
-          render={
-            <button
-              type="button"
-              onClick={() => jumpToNext(running)}
-              aria-label={`${workingLabel}: ${running.length}`}
-              className="am-running-pill-active inline-flex h-5.5 cursor-pointer items-center gap-1.5 rounded-full px-2 text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring"
-            />
-          }
-          label={renderListTooltip(`${workingLabel}: ${running.length}`, running)}
-          side="bottom"
-        >
-          <span
-            aria-hidden
-            className="size-1.5 shrink-0 rounded-full bg-info-foreground am-pulse-dot"
-          />
-          <span>
-            {workingLabel} {running.length}
-          </span>
-        </SharedTooltipTrigger>
-      ) : null}
-      {needsYou.length > 0 ? (
-        <SharedTooltipTrigger
-          render={
-            <button
-              type="button"
-              onClick={() => jumpToNext(needsYou)}
-              aria-label={`${needsYouLabel}: ${needsYou.length}`}
-              className="am-running-pill-needs inline-flex h-5.5 cursor-pointer items-center gap-1.5 rounded-full px-2 text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring"
-            />
-          }
-          label={renderListTooltip(`${needsYouLabel}: ${needsYou.length}`, needsYou)}
-          side="bottom"
-        >
-          <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-warning-foreground" />
-          <span>
-            {needsYouLabel} {needsYou.length}
-          </span>
-        </SharedTooltipTrigger>
-      ) : null}
-      {!hasActivity ? (
-        <span className="px-0.5 text-xs text-sidebar-muted-foreground">
-          {totalLabel} {totalCount}
+    <div className="am-focus-tray mt-1.5 flex flex-col gap-0.5 rounded-lg p-1.5 text-xs">
+      <button
+        type="button"
+        aria-expanded={!collapsed}
+        onClick={() => setCollapsed((prev) => !prev)}
+        className="flex h-5 w-full cursor-pointer items-center gap-1.5 rounded px-1 text-left outline-none hover:bg-sidebar-row-hover/60 focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <span
+          aria-hidden
+          className={cn(
+            "size-1.5 shrink-0 rounded-full",
+            needsYou.length > 0 ? "bg-warning-foreground" : "bg-info-foreground am-pulse-dot",
+          )}
+        />
+        <span className="text-[0.6875rem] font-semibold tracking-[0.01em] text-info-foreground tabular-nums">
+          {headingLabel}
         </span>
+        {needsYou.length > 0 ? (
+          <span className="text-[0.6875rem] font-medium text-warning-foreground tabular-nums">
+            · {needsYouLabel} {needsYou.length}
+          </span>
+        ) : null}
+        <ChevronDownIcon
+          aria-hidden
+          className={cn(
+            "ml-auto size-3 shrink-0 text-sidebar-muted-foreground transition-transform",
+            collapsed && "-rotate-90",
+          )}
+        />
+      </button>
+
+      {!collapsed ? (
+        <div className="flex max-h-36 flex-col gap-0.5 overflow-y-auto pt-0.5">
+          {needsYou.map((shell) => {
+            const key = `${shell.environmentId}:${shell.id}`;
+            const projectName = projectLabelByKey.get(`${shell.environmentId}:${shell.projectId}`);
+            const isActive = currentId === shell.id;
+            return (
+              <button
+                key={key}
+                type="button"
+                onClick={() => openShell(shell)}
+                className={cn(
+                  "am-focus-tray-item flex h-6.5 w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-1.5 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                  isActive && "am-focus-tray-item-active",
+                )}
+              >
+                <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-warning-foreground" />
+                {projectName ? (
+                  <span className="am-focus-tray-proj max-w-16 shrink-0 truncate rounded px-1 py-0.5 text-[0.625rem] leading-none font-medium text-sidebar-muted-foreground">
+                    {projectName}
+                  </span>
+                ) : null}
+                <span className="min-w-0 flex-1 truncate text-xs font-medium text-sidebar-foreground">
+                  {shell.title}
+                </span>
+                <span className="shrink-0 text-[0.6875rem] font-medium text-warning-foreground">
+                  {needsYouLabel}
+                </span>
+              </button>
+            );
+          })}
+          {running.map((shell) => {
+            const key = `${shell.environmentId}:${shell.id}`;
+            const projectName = projectLabelByKey.get(`${shell.environmentId}:${shell.projectId}`);
+            const isActive = currentId === shell.id;
+            const startedAt = resolveWorkingStartedAt(shell);
+            return (
+              <button
+                key={key}
+                type="button"
+                onClick={() => openShell(shell)}
+                className={cn(
+                  "am-focus-tray-item flex h-6.5 w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-1.5 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                  isActive && "am-focus-tray-item-active",
+                )}
+              >
+                <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-info-foreground" />
+                {projectName ? (
+                  <span className="am-focus-tray-proj max-w-16 shrink-0 truncate rounded px-1 py-0.5 text-[0.625rem] leading-none font-medium text-sidebar-muted-foreground">
+                    {projectName}
+                  </span>
+                ) : null}
+                <span className="min-w-0 flex-1 truncate text-xs font-medium text-sidebar-foreground">
+                  {shell.title}
+                </span>
+                <FocusTrayElapsed environmentId={shell.environmentId} startedAt={startedAt} />
+              </button>
+            );
+          })}
+        </div>
       ) : null}
-      <span className="ml-auto flex items-center gap-1.5 text-xs text-sidebar-muted-foreground">
-        {memberProjectKeys === undefined && threadPopoutsSupported ? (
-          <WorkspacePopoutsMenu isZh={gt`Copy path` === "复制路径"} />
-        ) : null}
-        {hasActivity ? (
-          <span title={`${totalLabel} ${totalCount}`}>{totalCount}</span>
-        ) : null}
-      </span>
-      {!popoutWorkspace && threadPopoutsSupported ? <MainZoomBadge /> : null}
     </div>
   );
 }
@@ -310,7 +384,7 @@ function WorkspacePopoutsMenu({ isZh }: { isZh: boolean }) {
   return (
     <Menu>
       <SharedTooltipTrigger
-        side="bottom"
+        side="top"
         label={
           hasPending
             ? isZh
@@ -327,7 +401,7 @@ function WorkspacePopoutsMenu({ isZh }: { isZh: boolean }) {
                 type="button"
                 aria-label={isZh ? "独立工作区窗口与预设" : "Workspace windows & presets"}
                 className={cn(
-                  "inline-flex h-6 cursor-pointer items-center gap-1 rounded-full px-1.5 text-xs font-medium outline-none transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-ring",
+                  "inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-1.5 text-xs font-medium outline-none [-webkit-app-region:no-drag] transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-ring",
                   hasPending
                     ? "am-running-pill-needs"
                     : projectPopouts.length > 0
@@ -343,7 +417,7 @@ function WorkspacePopoutsMenu({ isZh }: { isZh: boolean }) {
         {badgeCount > 0 ? <span className="tabular-nums text-[0.6875rem]">{badgeCount}</span> : null}
       </SharedTooltipTrigger>
 
-      <MenuPopup align="end" sideOffset={6} className="w-64">
+      <MenuPopup side="top" align="end" sideOffset={6} className="w-64">
         {hasPending ? (
           <>
             <MenuGroup>
@@ -513,14 +587,14 @@ function MainZoomBadge() {
   if (pct === 100) return null;
   return (
     <SharedTooltipTrigger
-      side="bottom"
+      side="top"
       label={isZh ? "主窗口缩放比例（点击重置为 100%）" : "Main window zoom (click to reset to 100%)"}
       render={
         <button
           type="button"
           onClick={() => resetMainWindowZoom()}
           aria-label={isZh ? "重置主窗口缩放为 100%" : "Reset main window zoom to 100%"}
-          className="inline-flex h-5 shrink-0 cursor-pointer items-center rounded-full bg-sidebar-foreground/[0.06] px-1.5 text-[0.6875rem] font-medium tabular-nums text-sidebar-foreground outline-none hover:bg-sidebar-row-hover"
+          className="inline-flex h-6 shrink-0 cursor-pointer items-center rounded-md bg-sidebar-foreground/[0.06] px-1.5 text-[0.6875rem] font-medium tabular-nums text-sidebar-foreground outline-none [-webkit-app-region:no-drag] hover:bg-sidebar-row-hover"
         />
       }
     >
@@ -989,6 +1063,12 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
       <SidebarThreadUndoNotice />
       <SidebarHostPressureWarning />
       <SidebarUpdatePill />
+      {threadPopoutsSupported ? (
+        <SidebarMenuItem className="ml-auto flex shrink-0 items-center gap-1">
+          <WorkspacePopoutsMenu isZh={gt`Copy path` === "复制路径"} />
+          <MainZoomBadge />
+        </SidebarMenuItem>
+      ) : null}
     </SidebarMenu>
   );
 });

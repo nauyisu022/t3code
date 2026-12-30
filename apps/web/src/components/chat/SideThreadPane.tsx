@@ -51,7 +51,10 @@ import {
   useRightPanelStore,
 } from "../../rightPanelStore";
 import { useQuietThreadProjection, useQuietThreadShell } from "../../state/entities";
-import { ThreadCheckoutBadge } from "../sidebar/SidebarNestedSubagents";
+import {
+  isScratchWorktreePath,
+  ThreadCheckoutBadge,
+} from "../sidebar/SidebarNestedSubagents";
 import { providersIgnoringCheckedAtAtom } from "../../state/server";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentScope } from "../../state/session";
@@ -397,7 +400,7 @@ export default function SideThreadPane(props: {
           <h2 className="min-w-0 flex-1 truncate text-xs font-medium" dir={textDirection(title)}>
             {title}
           </h2>
-          {shell?.worktreePath?.trim() ? (
+          {shell?.worktreePath?.trim() && !isScratchWorktreePath(shell.worktreePath) ? (
             <SharedTooltipTrigger
               render={
                 <span
