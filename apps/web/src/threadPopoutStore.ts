@@ -883,7 +883,9 @@ function trackInputWindow(view: Window): void {
   }
 }
 
-if (typeof window !== "undefined") trackInputWindow(window);
+if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+  trackInputWindow(window);
+}
 
 /** Runs `listener` when the user presses or types in another window than the last time. */
 export function onInputWindowChange(listener: () => void): () => void {
