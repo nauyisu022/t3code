@@ -612,7 +612,7 @@ function BottomEffortSegment(props: {
     "data-effort-level": props.label,
     tabIndex: props.tabStop ? 0 : -1,
     className: cn(
-      "flex h-7.5 min-w-0 cursor-pointer items-center justify-center rounded-lg px-2 text-xs outline-none transition-all focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50",
+      "flex h-6 min-w-0 cursor-pointer items-center justify-center rounded-md px-1.5 text-xs outline-none transition-all focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50",
       props.selected
         ? "bg-background font-medium text-foreground shadow-xs ring-1 ring-black/[0.06] dark:bg-popover dark:ring-white/[0.12]"
         : "font-normal text-muted-foreground hover:text-foreground",
@@ -670,11 +670,24 @@ function BottomEffortSection(props: { traits: TraitsSelectionInput }) {
       ? choices.some((choice) => choice.id === selectedSelectValue)
       : false;
 
+  const useInlineEffortRow =
+    !locked &&
+    (effort?.kind === "boolean" || (effort?.kind === "select" && choices !== null && choices.length <= 4));
+
   return (
-    <div className="flex flex-col gap-2 px-3 py-2.5">
+    <div className="flex flex-col gap-1.5 px-2.5 py-1.5">
       {effort ? (
-        <div className="flex flex-col gap-1.5">
-          <div className="flex items-center justify-between gap-2">
+        <div
+          className={cn(
+            useInlineEffortRow ? "flex items-center gap-2.5" : "flex flex-col gap-1",
+          )}
+        >
+          <div
+            className={cn(
+              "flex items-center justify-between gap-2",
+              useInlineEffortRow && "shrink-0",
+            )}
+          >
             <span className="truncate font-medium text-muted-foreground text-xs">
               {effort.descriptor.label}
             </span>
@@ -689,7 +702,8 @@ function BottomEffortSection(props: { traits: TraitsSelectionInput }) {
               role="radiogroup"
               aria-label={effort.descriptor.label}
               className={cn(
-                "grid items-center gap-0.5 rounded-xl bg-foreground/[0.06] p-1 dark:bg-white/[0.08]",
+                "grid items-center gap-0.5 rounded-lg bg-foreground/[0.06] p-0.5 dark:bg-white/[0.08]",
+                useInlineEffortRow && "min-w-0 flex-1",
                 choices.length <= 5 ? "auto-cols-fr grid-flow-col" : "grid-cols-3",
               )}
               onKeyDown={moveBetweenSegments}
@@ -710,7 +724,7 @@ function BottomEffortSection(props: { traits: TraitsSelectionInput }) {
             <div
               role="radiogroup"
               aria-label={effort.descriptor.label}
-              className="grid auto-cols-fr grid-flow-col items-center gap-0.5 rounded-xl bg-foreground/[0.06] p-1 dark:bg-white/[0.08]"
+              className="ms-auto grid w-32 auto-cols-fr grid-flow-col items-center gap-0.5 rounded-lg bg-foreground/[0.06] p-0.5 dark:bg-white/[0.08]"
               onKeyDown={moveBetweenSegments}
             >
               {([false, true] as const).map((value) => (
@@ -732,10 +746,12 @@ function BottomEffortSection(props: { traits: TraitsSelectionInput }) {
       ) : null}
 
       {fastToggle ? (
-        <label className="flex h-7.5 cursor-pointer items-center justify-between gap-2 rounded-lg px-0.5 text-foreground outline-none has-focus-visible:ring-2 has-focus-visible:ring-ring">
-          <span className="flex min-w-0 items-center gap-2">
+        <label className="flex h-6.5 cursor-pointer items-center justify-between gap-2 rounded-md px-0.5 text-foreground outline-none has-focus-visible:ring-2 has-focus-visible:ring-ring">
+          <span className="flex min-w-0 items-center gap-1.5">
             <ZapIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-            <span className="truncate text-[0.8125rem] font-normal">{fastToggle.label}</span>
+            <span className="truncate text-xs font-medium text-muted-foreground">
+              {fastToggle.label}
+            </span>
           </span>
           <Switch
             size="sm"
@@ -752,7 +768,7 @@ function BottomEffortSection(props: { traits: TraitsSelectionInput }) {
         <div
           className={cn(
             "flex flex-col gap-0.5",
-            (effort || fastToggle) && "border-t border-border/60 pt-1.5",
+            (effort || fastToggle) && "border-t border-border/60 pt-1",
           )}
           onKeyDownCapture={moveBetweenRows}
         >
@@ -1027,17 +1043,20 @@ function InlinePermissionsSlider(props: {
   };
 
   return (
-    <div data-composer-permissions className="flex w-full flex-col gap-1.5">
-      <div className="flex items-center justify-between gap-2">
-        <span className="truncate font-medium text-muted-foreground text-xs">
+    <div data-composer-permissions className="flex w-full items-center justify-between gap-2">
+      <div className="flex min-w-0 items-center gap-1.5 text-xs">
+        <span className="shrink-0 font-medium text-muted-foreground">
           <T>Permissions</T>
         </span>
-        <span className="truncate text-foreground/85 text-xs">{shown.label}</span>
+        <span aria-hidden="true" className="text-muted-foreground/50">
+          ·
+        </span>
+        <span className="min-w-0 truncate text-foreground/85">{shown.label}</span>
       </div>
       <div
         role="radiogroup"
         aria-label={gt`Permissions`}
-        className="grid auto-cols-fr grid-flow-col items-center gap-0.5 rounded-xl bg-foreground/[0.06] p-1 dark:bg-white/[0.08]"
+        className="grid shrink-0 auto-cols-fr grid-flow-col items-center gap-0.5 rounded-lg bg-foreground/[0.06] p-0.5 dark:bg-white/[0.08]"
         onKeyDown={handleKeyDown}
       >
         {props.options.map((option, index) => {
@@ -1080,7 +1099,7 @@ function InlinePermissionsSlider(props: {
                     }
                   }}
                   className={cn(
-                    "flex h-7.5 min-w-0 cursor-pointer items-center justify-center rounded-lg px-2 outline-none transition-all focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-40",
+                    "flex h-6 w-8 cursor-pointer items-center justify-center rounded-md outline-none transition-all focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-40",
                     selected
                       ? "bg-background text-foreground shadow-xs ring-1 ring-black/[0.06] dark:bg-popover dark:ring-white/[0.12]"
                       : "text-muted-foreground hover:text-foreground",
@@ -1108,7 +1127,7 @@ export function ComposerPickerFooter(props: {
   const isBottomLayout = picker.layout === "bottom";
   if (isBottomLayout) {
     return (
-      <div className="flex flex-col gap-2 border-t border-border/70 bg-muted/35 px-3 py-2.5">
+      <div className="flex flex-col gap-1.5 border-t border-border/70 bg-muted/35 px-2.5 py-1.5">
         {props.traits ? (
           <div className="flex flex-wrap items-center gap-2 empty:hidden">
             <SpeedControl traits={props.traits} hideFastToggle />

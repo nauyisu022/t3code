@@ -132,7 +132,7 @@ export function ComposerPermissionsSection(props: {
         onValueChange={(value: RuntimeMode) => {
           if (value !== props.runtimeMode) props.onRuntimeModeChange(value);
         }}
-        className="flex gap-0.5 rounded-xl bg-foreground/[0.06] p-1 dark:bg-white/[0.08]"
+        className="flex gap-0.5 rounded-lg bg-foreground/[0.06] p-0.5 dark:bg-white/[0.08]"
         // Menus navigate with Up/Down only; the row reads horizontally, so Left/Right move too.
         onKeyDown={(event) => {
           if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
@@ -164,7 +164,7 @@ export function ComposerPermissionsSection(props: {
               onPointerLeave={() => setPreviewMode(null)}
               onFocus={() => setPreviewMode(option.mode)}
               onBlur={() => setPreviewMode(null)}
-              className="flex h-7.5 flex-1 cursor-pointer items-center justify-center rounded-lg text-muted-foreground outline-none transition-all data-disabled:cursor-not-allowed data-disabled:opacity-40 data-checked:bg-background data-checked:text-foreground data-checked:shadow-xs data-checked:ring-1 data-checked:ring-black/[0.06] dark:data-checked:bg-popover dark:data-checked:ring-white/[0.12] data-highlighted:text-foreground not-data-checked:data-highlighted:bg-foreground/[0.05] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset forced-colors:data-checked:outline-2 forced-colors:data-checked:outline-solid forced-colors:data-checked:-outline-offset-2"
+              className="flex h-6.5 flex-1 cursor-pointer items-center justify-center rounded-md text-muted-foreground outline-none transition-all data-disabled:cursor-not-allowed data-disabled:opacity-40 data-checked:bg-background data-checked:text-foreground data-checked:shadow-xs data-checked:ring-1 data-checked:ring-black/[0.06] dark:data-checked:bg-popover dark:data-checked:ring-white/[0.12] data-highlighted:text-foreground not-data-checked:data-highlighted:bg-foreground/[0.05] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset forced-colors:data-checked:outline-2 forced-colors:data-checked:outline-solid forced-colors:data-checked:-outline-offset-2"
             >
               <OptionIcon aria-hidden="true" className="size-3.5" />
             </MenuPrimitive.RadioItem>
