@@ -332,9 +332,14 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       focusEffort("any");
       return;
     }
-    popupRef.current
-      ?.querySelector<HTMLButtonElement>("[data-composer-permissions-trigger]")
-      ?.click();
+    const permissionsEl = popupRef.current?.querySelector<HTMLButtonElement>(
+      "[data-composer-permissions-trigger]",
+    );
+    if (permissionsEl?.getAttribute("role") === "radio") {
+      permissionsEl.focus({ preventScroll: true });
+    } else {
+      permissionsEl?.click();
+    }
   };
 
   const handleInstanceModelChange = (instanceId: ProviderInstanceId, model: string) => {

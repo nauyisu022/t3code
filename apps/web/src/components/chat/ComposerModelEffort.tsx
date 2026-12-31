@@ -26,6 +26,10 @@ import {
 } from "../ui/menu";
 import { Switch } from "../ui/switch";
 import type { ComposerControlSize } from "./ComposerControl";
+import {
+  RuntimeModeLimitsTargetContext,
+  useProviderRuntimeModeLimits,
+} from "../../state/runtimeModeLimits";
 import { ComposerPermissionsSection, type RuntimeModeOption } from "./ComposerFooterControls";
 import { composerFloatingLayerProps, focusCheckedPermission } from "./composerEventScope";
 import { EffortGlyph, FastBolt, resolveEffortGlyph } from "./EffortGlyph";
@@ -987,7 +991,113 @@ function PermissionsMenu(props: {
   );
 }
 
-/** The model picker's footer: speed stays one click away, permissions sit one menu deeper. */
+function InlinePermissionsSlider(props: {
+  runtimeMode: RuntimeMode;
+  options: ReadonlyArray<RuntimeModeOption>;
+  onChange: (mode: RuntimeMode) => void;
+}) {
+  const gt = useGT();
+  const [previewMode, setPreviewMode] = useState<RuntimeMode | null>(null);
+  useProviderRuntimeModeLimits(use(RuntimeModeLimitsTargetContext), "picker");
+  if (props.options.length === 0) return null;
+  const shown =
+    props.options.find((option) => option.mode === (previewMode ?? props.runtimeMode)) ??
+    props.options[0]!;
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    const buttons = Array.from(
+      event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]:not(:disabled)'),
+    );
+    if (buttons.length === 0) return;
+    const index = buttons.findIndex(
+      (button) => button === event.currentTarget.ownerDocument.activeElement,
+    );
+    const next =
+      buttons[
+        index < 0
+          ? 0
+          : (index + (event.key === "ArrowRight" ? 1 : -1) + buttons.length) % buttons.length
+      ];
+    if (!next) return;
+    event.preventDefault();
+    event.stopPropagation();
+    next.focus();
+    next.click();
+  };
+
+  return (
+    <div data-composer-permissions className="flex w-full flex-col gap-1.5">
+      <div className="flex items-center justify-between gap-2">
+        <span className="truncate font-medium text-muted-foreground text-xs">
+          <T>Permissions</T>
+        </span>
+        <span className="truncate text-foreground/85 text-xs">{shown.label}</span>
+      </div>
+      <div
+        role="radiogroup"
+        aria-label={gt`Permissions`}
+        className="grid auto-cols-fr grid-flow-col items-center gap-0.5 rounded-xl bg-foreground/[0.06] p-1 dark:bg-white/[0.08]"
+        onKeyDown={handleKeyDown}
+      >
+        {props.options.map((option, index) => {
+          const OptionIcon = option.icon;
+          const selected = option.mode === props.runtimeMode;
+          const disabled = option.disabledReason !== undefined;
+          const isTabStop =
+            selected ||
+            (!props.options.some((candidate) => candidate.mode === props.runtimeMode) &&
+              index === 0);
+          return (
+            <SharedTooltipTrigger
+              key={option.mode}
+              side="top"
+              className="max-w-60"
+              label={
+                <span className="flex flex-col gap-0.5">
+                  <span className="font-medium">{option.label}</span>
+                  <span className="text-muted-foreground">
+                    {option.disabledReason ?? option.description}
+                  </span>
+                </span>
+              }
+              render={
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  aria-label={option.label}
+                  disabled={disabled}
+                  tabIndex={isTabStop ? 0 : -1}
+                  {...(isTabStop ? { "data-composer-permissions-trigger": "" } : {})}
+                  onPointerEnter={() => setPreviewMode(option.mode)}
+                  onPointerLeave={() => setPreviewMode(null)}
+                  onFocus={() => setPreviewMode(option.mode)}
+                  onBlur={() => setPreviewMode(null)}
+                  onClick={() => {
+                    if (!disabled && option.mode !== props.runtimeMode) {
+                      props.onChange(option.mode);
+                    }
+                  }}
+                  className={cn(
+                    "flex h-7.5 min-w-0 cursor-pointer items-center justify-center rounded-lg px-2 outline-none transition-all focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-40",
+                    selected
+                      ? "bg-background text-foreground shadow-xs ring-1 ring-black/[0.06] dark:bg-popover dark:ring-white/[0.12]"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                />
+              }
+            >
+              <OptionIcon aria-hidden="true" className="size-3.5 shrink-0" />
+            </SharedTooltipTrigger>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+/** The model picker's footer: speed stays one click away, permissions sit inline or in a menu. */
 export function ComposerPickerFooter(props: {
   traits: TraitsSelectionInput | null;
   runtimeMode: RuntimeMode;
@@ -995,12 +1105,27 @@ export function ComposerPickerFooter(props: {
   onRuntimeModeChange: (mode: RuntimeMode) => void;
 }) {
   const picker = use(DockedPickerContext);
-  const hideFastToggle = picker.layout === "bottom";
+  const isBottomLayout = picker.layout === "bottom";
+  if (isBottomLayout) {
+    return (
+      <div className="flex flex-col gap-2 border-t border-border/70 bg-muted/35 px-3 py-2.5">
+        {props.traits ? (
+          <div className="flex flex-wrap items-center gap-2 empty:hidden">
+            <SpeedControl traits={props.traits} hideFastToggle />
+            <UltracodeControl traits={props.traits} />
+          </div>
+        ) : null}
+        <InlinePermissionsSlider
+          runtimeMode={props.runtimeMode}
+          options={props.runtimeModeOptions}
+          onChange={props.onRuntimeModeChange}
+        />
+      </div>
+    );
+  }
   return (
     <div className="flex flex-wrap items-center gap-2 border-t border-border/70 bg-muted/40 px-3 py-2">
-      {props.traits ? (
-        <SpeedControl traits={props.traits} hideFastToggle={hideFastToggle} />
-      ) : null}
+      {props.traits ? <SpeedControl traits={props.traits} /> : null}
       {props.traits ? <UltracodeControl traits={props.traits} /> : null}
       <PermissionsMenu
         runtimeMode={props.runtimeMode}
