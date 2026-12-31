@@ -93,7 +93,9 @@ function makeFakeProjectPopout(
     projects: overrides.projects,
     initialThreadRef: overrides.initialThreadRef ?? null,
     threadRef: overrides.threadRef ?? overrides.initialThreadRef ?? null,
-    window: { close: closeWindow, closed: false, document: { hasFocus: () => false } } as unknown as Window,
+    window:
+      overrides.window ??
+      ({ close: closeWindow, closed: false, document: { hasFocus: () => false } } as unknown as Window),
     chat: {} as HTMLElement,
     popups: {} as HTMLElement,
     ChatView: (() => null) as unknown as ProjectPopout["ChatView"],
@@ -296,5 +298,26 @@ describe("project pop-out workspace state & persistence", () => {
     const preserved = JSON.parse(window.localStorage.getItem(ACTIVE_STORAGE_KEY) ?? "[]");
     expect(preserved).toHaveLength(1);
     expect(preserved[0].customTitle).toBe("Keep Me");
+  });
+
+  it("resolves lastInputThreadPopout for project pop-out windows", async () => {
+    vi.resetModules();
+    const closeWindow = vi.fn();
+    Object.defineProperty(globalThis.window, "close", {
+      configurable: true,
+      value: closeWindow,
+    });
+    const fresh = await import("./threadPopoutStore");
+    const { popout } = makeFakeProjectPopout({
+      key: "workspace:context-menu",
+      projects: [alpha],
+      window: globalThis.window,
+    });
+    fresh.useThreadPopoutStore.setState({ projectPopouts: [popout] });
+
+    expect(fresh.lastInputThreadPopout()).toBe(popout);
+
+    fresh.closeProjectPopoutByKey("workspace:context-menu");
+    expect(fresh.lastInputThreadPopout()).toBeUndefined();
   });
 });

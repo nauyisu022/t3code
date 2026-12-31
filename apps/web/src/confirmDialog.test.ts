@@ -7,6 +7,7 @@ import {
   requestConfirmDialog,
   resetConfirmDialogForTests,
 } from "./confirmDialog";
+import { type ProjectPopout, useThreadPopoutStore } from "./threadPopoutStore";
 
 const main = confirmDialogsFor(globalThis.window);
 
@@ -68,6 +69,32 @@ describe("confirm dialog coordinator", () => {
     main.respond(main.read(), true);
     await expect(keep).resolves.toBe(true);
     closeMain();
+  });
+
+  it("routes confirmation dialogs to the active project pop-out window", async () => {
+    const popoutView = { closed: false } as Window;
+    const popoutQueue = confirmDialogsFor(popoutView);
+    const closeMain = main.subscribe(() => {});
+    const closePopout = popoutQueue.subscribe(() => {});
+    useThreadPopoutStore.setState({
+      projectPopouts: [{ key: "workspace:confirm", window: popoutView } as ProjectPopout],
+      workingKey: "workspace:confirm",
+    });
+
+    try {
+      const confirmation = requireConfirmation(requestConfirmDialog("Delete thread?"));
+      expect(main.read()).toEqual({ status: "idle" });
+      expect(popoutQueue.read()).toMatchObject({
+        status: "confirming",
+        message: "Delete thread?",
+      });
+      popoutQueue.respond(popoutQueue.read(), true);
+      await expect(confirmation).resolves.toBe(true);
+    } finally {
+      useThreadPopoutStore.setState({ projectPopouts: [], workingKey: null });
+      closePopout();
+      closeMain();
+    }
   });
 });
 

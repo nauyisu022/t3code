@@ -898,8 +898,12 @@ export function onInputWindowChange(listener: () => void): () => void {
  * right-click in an inactive window leaves the keyboard in the active one, so focus can name a
  * window the user did not click.
  */
-export function lastInputThreadPopout(): ThreadPopout | undefined {
-  return useThreadPopoutStore.getState().popouts.find((popout) => popout.window === inputWindow);
+export function lastInputThreadPopout(): AnyPopout | undefined {
+  const state = useThreadPopoutStore.getState();
+  return (
+    state.popouts.find((popout) => popout.window === inputWindow) ??
+    state.projectPopouts.find((popout) => popout.window === inputWindow)
+  );
 }
 
 /**
@@ -1287,6 +1291,9 @@ export function setProjectPopoutActiveThread(
 export function closeProjectPopoutByKey(key: string): void {
   const popout = findProjectPopoutByKey(key);
   if (!popout) return;
+  if (inputWindow === popout.window) {
+    inputWindow = typeof window === "undefined" ? null : window;
+  }
   useThreadPopoutStore.setState((state) => {
     const { [popout.key]: _zoom, ...zoomByKey } = state.zoomByKey;
     return {
@@ -1304,6 +1311,9 @@ export function closeProjectPopoutByKey(key: string): void {
 export function closeThreadPopout(threadRef: ScopedThreadRef): void {
   const popout = findThreadPopout(threadRef);
   if (!popout) return;
+  if (inputWindow === popout.window) {
+    inputWindow = typeof window === "undefined" ? null : window;
+  }
   useThreadPopoutStore.setState((state) => {
     const { [popout.key]: _citation, ...citations } = state.citations;
     const { [popout.key]: _zoom, ...zoomByKey } = state.zoomByKey;
