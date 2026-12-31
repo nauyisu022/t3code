@@ -651,8 +651,8 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
             {isMenuOpen && <OpenPopupRegistration />}
             <DockedPickerContext value={{ modelLabel: triggerTitle, layout: pickerLayout }}>
               {useBottomEffortLayout ? (
-                <div className="flex max-h-(--available-height) w-screen max-w-[min(23rem,var(--available-width))] flex-col [--transform-origin:initial]">
-                  <div className="flex h-68 min-h-0 flex-1 [--available-height:initial] [--available-width:initial]">
+                <div className="flex max-h-(--available-height) w-screen max-w-[min(23rem,var(--available-width))] flex-col overflow-hidden [--transform-origin:initial]">
+                  <div className="flex h-60 max-h-60 min-h-0 shrink overflow-hidden [--available-height:initial] [--available-width:initial]">
                     {picker}
                   </div>
                   <div
