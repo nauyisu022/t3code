@@ -49,6 +49,7 @@ import {
 import { ModelEsque } from "./providerIconUtils";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { useOwnerWindow } from "../../lib/ownerWindow";
+import { useModelPickerPreferences } from "../../modelPickerPreferences";
 import { registerModelPickerContent } from "../../modelPickerVisibility";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import {
@@ -651,6 +652,9 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
         : [],
     ),
   );
+  const { layout: pickerLayout, flattenLegacyModels } = useModelPickerPreferences();
+  const useBottomEffortLayout = props.docked === true && pickerLayout === "bottom";
+
   const isLocked = lockedProvider !== null;
   const isSearching = searchQuery.trim().length > 0;
   // Fit the tallest tab so switching tabs never resizes the popup and moves the rail under the cursor.
@@ -670,7 +674,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       const isFavorite = favoritesSet.has(providerModelKey(model.instanceId, model.slug));
       const rowUnits = model.subProvider ? SUB_PROVIDER_ROW_UNITS : ROW_UNITS;
       if (isFavorite) addRow("favorites", rowUnits);
-      if (model.isLegacy && !isFavorite) {
+      if (!flattenLegacyModels && model.isLegacy && !isFavorite) {
         tabsWithLegacyRow.add(model.instanceId);
       } else {
         const hasHeading = subProvidersByInstance
@@ -754,7 +758,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   })();
 
   const legacySection = (() => {
-    if (isSearching || selectedInstanceId === "favorites") {
+    if (flattenLegacyModels || isSearching || selectedInstanceId === "favorites") {
       return null;
     }
     const currentModels: ModelPickerItem[] = [];
@@ -990,8 +994,13 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       <div
         ref={pickerContentRef}
         className={cn(
-          "relative flex w-screen max-w-90 flex-row overflow-hidden",
-          props.docked ? "max-sm:h-56 max-sm:w-full max-sm:max-w-none" : "max-h-86.5",
+          "relative flex flex-row overflow-hidden",
+          useBottomEffortLayout
+            ? "min-h-0 w-full flex-1"
+            : cn(
+                "w-screen max-w-90",
+                props.docked ? "max-sm:h-56 max-sm:w-full max-sm:max-w-none" : "max-h-86.5",
+              ),
         )}
         // Docked, the popup sets the height; a minimum here would overflow short windows.
         style={

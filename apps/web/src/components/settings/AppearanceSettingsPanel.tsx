@@ -1,6 +1,6 @@
 import type { CSSProperties } from "react";
 import { useState } from "react";
-import { msg, useGT, useMessages, type Msg } from "gt-react";
+import { msg, useGT, useLocale, useMessages, type Msg } from "gt-react";
 import {
   DEFAULT_ENVIRONMENT_IDENTIFICATION_MODE,
   DEFAULT_UNIFIED_SETTINGS,
@@ -23,6 +23,13 @@ import {
 import { useCustomThemes } from "../../hooks/useCustomThemes";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { useTheme } from "../../hooks/useTheme";
+import {
+  DEFAULT_MODEL_PICKER_PREFERENCES,
+  type ModelPickerLayout,
+  setModelPickerFlattenLegacy,
+  setModelPickerLayout,
+  useModelPickerPreferences,
+} from "../../modelPickerPreferences";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
@@ -107,7 +114,10 @@ export function AppearanceSettingsPanel() {
     themeHalves,
   } = useTheme();
   const gt = useGT();
+  const locale = useLocale();
+  const isZh = locale.toLowerCase().startsWith("zh");
   const m = useMessages();
+  const modelPickerPrefs = useModelPickerPreferences();
   const customThemes = useCustomThemes();
   const [isImportThemeOpen, setIsImportThemeOpen] = useState(false);
   const settings = useScopedSettings();
@@ -553,6 +563,92 @@ export function AppearanceSettingsPanel() {
             }
           />
         </AdvancedSettings>
+      </SettingsSection>
+
+      <SettingsSection
+        title={isZh ? "模型选择器" : "Model picker"}
+        description={
+          isZh
+            ? "自定义模型选择器弹窗的布局与列表展开方式（保存在本地浏览器配置中）。"
+            : "Customize the model picker popup layout and list display (saved locally)."
+        }
+      >
+        <SettingsRow
+          title={isZh ? "思考强度布局" : "Effort layout"}
+          description={
+            isZh
+              ? "选择将思考强度与快速模式作为底部横条展示，或保留经典右侧栏。"
+              : "Show reasoning effort and fast mode as a bottom bar or classic side column."
+          }
+          resetAction={
+            modelPickerPrefs.layout !== DEFAULT_MODEL_PICKER_PREFERENCES.layout ? (
+              <SettingResetButton
+                ariaLabel={isZh ? "重置模型选择器布局" : "Reset model picker layout"}
+                onClick={() => setModelPickerLayout(DEFAULT_MODEL_PICKER_PREFERENCES.layout)}
+              />
+            ) : null
+          }
+          control={
+            <Select
+              value={modelPickerPrefs.layout}
+              onValueChange={(value) => {
+                if (value === "bottom" || value === "side") {
+                  setModelPickerLayout(value as ModelPickerLayout);
+                }
+              }}
+            >
+              <SelectTrigger
+                size="sm"
+                className="w-full sm:w-44"
+                aria-label={isZh ? "思考强度布局" : "Effort layout"}
+              >
+                <SelectValue>
+                  {modelPickerPrefs.layout === "bottom"
+                    ? isZh
+                      ? "底部横条（单列）"
+                      : "Bottom bar (single column)"
+                    : isZh
+                      ? "经典双栏（右侧）"
+                      : "Classic side column"}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                <SelectItem hideIndicator value="bottom">
+                  {isZh ? "底部横条（单列）" : "Bottom bar (single column)"}
+                </SelectItem>
+                <SelectItem hideIndicator value="side">
+                  {isZh ? "经典双栏（右侧）" : "Classic side column"}
+                </SelectItem>
+              </SelectPopup>
+            </Select>
+          }
+        />
+        <SettingsRow
+          title={isZh ? "展开全部模型" : "Show all models in one list"}
+          description={
+            isZh
+              ? "移除「显示更多」折叠入口，直接在一个滚动列表中展示当前提供商的全部模型。"
+              : "Remove the Show more fold and display all models in a single scrollable list."
+          }
+          resetAction={
+            modelPickerPrefs.flattenLegacyModels !==
+            DEFAULT_MODEL_PICKER_PREFERENCES.flattenLegacyModels ? (
+              <SettingResetButton
+                ariaLabel={isZh ? "重置全部模型展开设置" : "Reset model list flattening"}
+                onClick={() =>
+                  setModelPickerFlattenLegacy(DEFAULT_MODEL_PICKER_PREFERENCES.flattenLegacyModels)
+                }
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={modelPickerPrefs.flattenLegacyModels}
+              onCheckedChange={(checked) => setModelPickerFlattenLegacy(Boolean(checked))}
+              aria-label={isZh ? "展开全部模型" : "Show all models in one list"}
+            />
+          }
+        />
       </SettingsSection>
 
       <TypographySection />

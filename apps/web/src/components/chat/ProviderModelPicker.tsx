@@ -21,6 +21,10 @@ import { OpenPopupRegistration } from "../ui/open-popups";
 import { isElementOfAnyWindow } from "~/lib/ownerWindow";
 import { cn } from "~/lib/utils";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
+import {
+  type ModelPickerLayout,
+  useModelPickerPreferences,
+} from "../../modelPickerPreferences";
 import { ModelPickerContent, resolveModelPickerSelectedModel } from "./ModelPickerContent";
 import { retainedModelWhileProviderLocked } from "./ProviderModelPicker.logic";
 import { ChatGptSharingControl } from "./ChatGptSharingControl";
@@ -97,8 +101,11 @@ function lockBackgroundScroll(popup: HTMLElement | null) {
   };
 }
 
-/** What a docked effort column needs from its picker: the model it serves. */
-export const DockedPickerContext = createContext<{ modelLabel: string }>({ modelLabel: "" });
+/** What a docked effort column needs from its picker: the model it serves and its layout mode. */
+export const DockedPickerContext = createContext<{
+  modelLabel: string;
+  layout: ModelPickerLayout;
+}>({ modelLabel: "", layout: "side" });
 
 export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   environmentId: EnvironmentId | null;
@@ -170,8 +177,10 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   const popupRef = useRef<HTMLDivElement | null>(null);
   // Touch opens on the popup itself so the on-screen keyboard stays down until the search is tapped.
   const isCoarsePointer = useMediaQuery({ pointer: "coarse" });
+  const { layout: pickerLayout } = useModelPickerPreferences();
   const size = props.size ?? "sm";
   const docked = props.effortColumn !== undefined;
+  const useBottomEffortLayout = docked && pickerLayout === "bottom";
   const [preparation, setPreparation] = useState<
     | "idle"
     | "done"
@@ -640,33 +649,66 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
         {props.effortColumn ? (
           <>
             {isMenuOpen && <OpenPopupRegistration />}
-            <DockedPickerContext value={{ modelLabel: triggerTitle }}>
-              <div className="flex max-h-(--available-height) max-w-(--available-width) flex-col [--transform-origin:initial]">
-                {/* One fixed height, so a model with more options never resizes the popup. Short
-                  windows shrink it and keep the footer. */}
-                <div className="flex h-86.5 min-h-0 [--available-height:initial] [--available-width:initial] max-sm:h-auto max-sm:flex-col">
-                  {picker}
+            <DockedPickerContext value={{ modelLabel: triggerTitle, layout: pickerLayout }}>
+              {useBottomEffortLayout ? (
+                <div className="flex max-h-(--available-height) w-screen max-w-[min(23rem,var(--available-width))] flex-col [--transform-origin:initial]">
+                  <div className="flex h-68 min-h-0 flex-1 [--available-height:initial] [--available-width:initial]">
+                    {picker}
+                  </div>
                   <div
                     data-model-picker-effort
-                    className="flex min-h-0 w-48 flex-col sm:shrink-0 border-l border-border/70 bg-muted/40 max-sm:h-64 max-sm:w-full max-sm:border-t max-sm:border-l-0"
+                    data-model-picker-effort-layout="bottom"
+                    className="flex shrink-0 flex-col border-t border-border/70 bg-muted/35 empty:hidden"
                     onKeyDown={(event) => {
                       if (
-                        event.key !== "ArrowLeft" ||
+                        event.key !== "ArrowUp" ||
                         event.altKey ||
                         event.ctrlKey ||
                         event.metaKey
                       )
                         return;
-                      event.preventDefault();
-                      event.stopPropagation();
-                      searchInputRef.current?.focus();
+                      const firstRow = event.currentTarget.querySelector<HTMLElement>(
+                        "[data-effort-row]:not(:disabled)",
+                      );
+                      if (firstRow && event.currentTarget.ownerDocument.activeElement === firstRow) {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        searchInputRef.current?.focus();
+                      }
                     }}
                   >
                     {props.effortColumn}
                   </div>
+                  {props.footer}
                 </div>
-                {props.footer}
-              </div>
+              ) : (
+                <div className="flex max-h-(--available-height) max-w-(--available-width) flex-col [--transform-origin:initial]">
+                  {/* One fixed height, so a model with more options never resizes the popup. Short
+                    windows shrink it and keep the footer. */}
+                  <div className="flex h-86.5 min-h-0 [--available-height:initial] [--available-width:initial] max-sm:h-auto max-sm:flex-col">
+                    {picker}
+                    <div
+                      data-model-picker-effort
+                      className="flex min-h-0 w-48 flex-col sm:shrink-0 border-l border-border/70 bg-muted/40 max-sm:h-64 max-sm:w-full max-sm:border-t max-sm:border-l-0"
+                      onKeyDown={(event) => {
+                        if (
+                          event.key !== "ArrowLeft" ||
+                          event.altKey ||
+                          event.ctrlKey ||
+                          event.metaKey
+                        )
+                          return;
+                        event.preventDefault();
+                        event.stopPropagation();
+                        searchInputRef.current?.focus();
+                      }}
+                    >
+                      {props.effortColumn}
+                    </div>
+                  </div>
+                  {props.footer}
+                </div>
+              )}
             </DockedPickerContext>
           </>
         ) : (

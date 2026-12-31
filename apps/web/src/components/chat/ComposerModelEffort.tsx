@@ -10,7 +10,7 @@ import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { EffortDisplay } from "@t3tools/contracts/settings";
 import { getProviderOptionCurrentLabel } from "@t3tools/shared/model";
 import { mSource, msg, T, useGT, useMessages } from "gt-react";
-import { CheckIcon, ChevronRightIcon, ChevronUpIcon, WorkflowIcon } from "lucide-react";
+import { CheckIcon, ChevronRightIcon, ChevronUpIcon, WorkflowIcon, ZapIcon } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, use, useRef, useState } from "react";
 
 import type { MessageResolver } from "~/i18n/messages";
@@ -551,11 +551,238 @@ function NoEffortRow() {
   );
 }
 
+function moveBetweenSegments(event: KeyboardEvent<HTMLElement>) {
+  const isPrev = event.key === "ArrowLeft";
+  const isNext = event.key === "ArrowRight";
+  if (
+    !isPrev &&
+    !isNext &&
+    (event.key.length !== 1 ||
+      event.key.trim() === "" ||
+      event.ctrlKey ||
+      event.altKey ||
+      event.metaKey ||
+      event.nativeEvent.isComposing)
+  ) {
+    return;
+  }
+  const buttons = Array.from(
+    event.currentTarget.querySelectorAll<HTMLButtonElement>("[data-effort-level]:not(:disabled)"),
+  );
+  if (buttons.length === 0) return;
+  const index = buttons.findIndex((button) => button === event.currentTarget.ownerDocument.activeElement);
+  const nextByLetter = (key: string) =>
+    [...buttons.slice(index + 1), ...buttons.slice(0, index + 1)].find((button) =>
+      button.dataset.effortLevel?.toLowerCase().startsWith(key.toLowerCase()),
+    );
+  const target =
+    isPrev || isNext
+      ? buttons[
+          index < 0
+            ? 0
+            : (index + (isNext ? 1 : -1) + buttons.length) % buttons.length
+        ]
+      : (nextByLetter(event.key) ??
+          nextByLetter(surfaceShortcutKey(event.nativeEvent) ?? event.key));
+  if (!target) return;
+  event.preventDefault();
+  event.stopPropagation();
+  target.focus();
+  target.click();
+}
+
+function BottomEffortSegment(props: {
+  label: string;
+  description?: string | undefined;
+  selected: boolean;
+  tabStop: boolean;
+  disabled?: boolean;
+  onPick: () => void;
+}) {
+  const buttonProps = {
+    type: "button",
+    role: "radio",
+    "aria-checked": props.selected,
+    disabled: props.disabled,
+    "data-effort-row": true,
+    "data-effort-level": props.label,
+    tabIndex: props.tabStop ? 0 : -1,
+    className: cn(
+      "flex h-7.5 min-w-0 cursor-pointer items-center justify-center rounded-lg px-2 text-xs outline-none transition-all focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50",
+      props.selected
+        ? "bg-background font-medium text-foreground shadow-xs ring-1 ring-black/[0.06] dark:bg-popover dark:ring-white/[0.12]"
+        : "font-normal text-muted-foreground hover:text-foreground",
+    ),
+    onClick: props.onPick,
+  } as const;
+  const content = <span className="truncate">{props.label}</span>;
+  if (!props.description) return <button {...buttonProps}>{content}</button>;
+  return (
+    <SharedTooltipTrigger
+      render={<button {...buttonProps} />}
+      label={props.description}
+      side="top"
+      className="max-w-56"
+    >
+      {content}
+    </SharedTooltipTrigger>
+  );
+}
+
+function BottomEffortSection(props: { traits: TraitsSelectionInput }) {
+  const gt = useGT();
+  const messages = useMessages();
+  const traits = useTraitsSelection(props.traits);
+  const { fastToggle } = splitSpeed(traits.selectDescriptors, traits.booleanDescriptors);
+  const { effort, others } = columnControls(traits.selectDescriptors, traits.booleanDescriptors);
+
+  if (traits.modelIsUnavailable) {
+    const summary = traits.descriptors
+      .map((descriptor) => {
+        const value = traits.currentLabel(descriptor);
+        return value ? `${descriptor.label}: ${value}` : null;
+      })
+      .filter(Boolean);
+    if (summary.length === 0) return null;
+    return (
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-muted-foreground/80 text-xs">
+        {summary.map((text) => (
+          <span key={text}>{text}</span>
+        ))}
+      </div>
+    );
+  }
+
+  if (!effort && !fastToggle && others.length === 0) return null;
+
+  const locked =
+    effort?.descriptor.id === traits.primarySelectDescriptor?.id && traits.ultrathinkInBodyText;
+  const choices =
+    effort?.kind === "select" ? selectableProviderOptionChoices(effort.descriptor) : null;
+  const selectedSelectValue =
+    effort?.kind === "select" ? traits.selectValue(effort.descriptor) : null;
+  const selectValueShown =
+    choices !== null && selectedSelectValue !== null
+      ? choices.some((choice) => choice.id === selectedSelectValue)
+      : false;
+
+  return (
+    <div className="flex flex-col gap-2 px-3 py-2.5">
+      {effort ? (
+        <div className="flex flex-col gap-1.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="truncate font-medium text-muted-foreground text-xs">
+              {effort.descriptor.label}
+            </span>
+            {locked ? (
+              <span className="truncate text-muted-foreground/80 text-2xs">
+                {messages(ULTRATHINK_IN_BODY_NOTE)}
+              </span>
+            ) : null}
+          </div>
+          {effort.kind === "select" && choices ? (
+            <div
+              role="radiogroup"
+              aria-label={effort.descriptor.label}
+              className={cn(
+                "grid items-center gap-0.5 rounded-xl bg-foreground/[0.06] p-1 dark:bg-white/[0.08]",
+                choices.length <= 5 ? "auto-cols-fr grid-flow-col" : "grid-cols-3",
+              )}
+              onKeyDown={moveBetweenSegments}
+            >
+              {choices.map((option, index) => (
+                <BottomEffortSegment
+                  key={option.id}
+                  label={option.label}
+                  description={option.description}
+                  selected={option.id === selectedSelectValue}
+                  tabStop={selectValueShown ? option.id === selectedSelectValue : index === 0}
+                  disabled={locked}
+                  onPick={() => traits.changeSelect(effort.descriptor, option.id)}
+                />
+              ))}
+            </div>
+          ) : effort.kind === "boolean" ? (
+            <div
+              role="radiogroup"
+              aria-label={effort.descriptor.label}
+              className="grid auto-cols-fr grid-flow-col items-center gap-0.5 rounded-xl bg-foreground/[0.06] p-1 dark:bg-white/[0.08]"
+              onKeyDown={moveBetweenSegments}
+            >
+              {([false, true] as const).map((value) => (
+                <BottomEffortSegment
+                  key={String(value)}
+                  label={
+                    value
+                      ? gt({ context: "option state" })`On`
+                      : gt({ context: "option state" })`Off`
+                  }
+                  selected={(effort.descriptor.currentValue === true) === value}
+                  tabStop={(effort.descriptor.currentValue === true) === value}
+                  onPick={() => traits.changeBoolean(effort.descriptor.id, value)}
+                />
+              ))}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      {fastToggle ? (
+        <label className="flex h-7.5 cursor-pointer items-center justify-between gap-2 rounded-lg px-0.5 text-foreground outline-none has-focus-visible:ring-2 has-focus-visible:ring-ring">
+          <span className="flex min-w-0 items-center gap-2">
+            <ZapIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+            <span className="truncate text-[0.8125rem] font-normal">{fastToggle.label}</span>
+          </span>
+          <Switch
+            size="sm"
+            checked={fastToggle.currentValue === true}
+            onCheckedChange={(next) => traits.changeBoolean(fastToggle.id, next)}
+            aria-label={fastToggle.label}
+            data-effort-row
+            tabIndex={!effort || locked ? 0 : -1}
+          />
+        </label>
+      ) : null}
+
+      {others.length > 0 ? (
+        <div
+          className={cn(
+            "flex flex-col gap-0.5",
+            (effort || fastToggle) && "border-t border-border/60 pt-1.5",
+          )}
+          onKeyDownCapture={moveBetweenRows}
+        >
+          {others.map((control, index) =>
+            control.kind === "boolean" ? (
+              <OptionSwitchRow
+                key={control.descriptor.id}
+                descriptor={control.descriptor}
+                traits={traits}
+                tabStop={(!effort || locked) && !fastToggle && index === 0}
+              />
+            ) : (
+              <OptionMenuRow
+                key={control.descriptor.id}
+                descriptor={control.descriptor}
+                traits={traits}
+                tabStop={(!effort || locked) && !fastToggle && index === 0}
+              />
+            ),
+          )}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 /** The model picker's effort column: the selected model's levels and its other options. */
 export function ComposerEffortColumn(props: { traits: TraitsSelectionInput | null }) {
   const gt = useGT();
   const messages = useMessages();
   const picker = use(DockedPickerContext);
+  if (picker.layout === "bottom") {
+    return props.traits ? <BottomEffortSection traits={props.traits} /> : null;
+  }
   const visibility = props.traits
     ? getTraitsSectionVisibility({ ...props.traits, resolve: messages })
     : null;
@@ -626,18 +853,19 @@ function SpeedSegment(props: {
   );
 }
 
-function SpeedControl(props: { traits: TraitsSelectionInput }) {
+function SpeedControl(props: { traits: TraitsSelectionInput; hideFastToggle?: boolean }) {
   const gt = useGT();
   const traits = useTraitsSelection(props.traits);
   const { speedSelect, fastToggle } = splitSpeed(
     traits.selectDescriptors,
     traits.booleanDescriptors,
   );
-  if (traits.modelIsUnavailable || (!speedSelect && !fastToggle)) return null;
+  const effectiveFastToggle = props.hideFastToggle ? null : fastToggle;
+  if (traits.modelIsUnavailable || (!speedSelect && !effectiveFastToggle)) return null;
   return (
     <div
       role="radiogroup"
-      aria-label={speedSelect?.label ?? fastToggle?.label}
+      aria-label={speedSelect?.label ?? effectiveFastToggle?.label}
       className="flex rounded-lg bg-input/40 p-0.5"
     >
       {speedSelect
@@ -651,18 +879,18 @@ function SpeedControl(props: { traits: TraitsSelectionInput }) {
               onPick={() => traits.changeSelect(speedSelect, option.id)}
             />
           ))
-        : fastToggle
+        : effectiveFastToggle
           ? ([false, true] as const).map((value) => (
               <SpeedSegment
                 key={String(value)}
-                checked={(fastToggle.currentValue === true) === value}
+                checked={(effectiveFastToggle.currentValue === true) === value}
                 speed={value ? "fast" : null}
                 label={
                   value
                     ? gt({ context: "response speed" })`Fast`
                     : gt({ context: "response speed" })`Standard`
                 }
-                onPick={() => traits.changeBoolean(fastToggle.id, value)}
+                onPick={() => traits.changeBoolean(effectiveFastToggle.id, value)}
               />
             ))
           : null}
@@ -766,9 +994,13 @@ export function ComposerPickerFooter(props: {
   runtimeModeOptions: ReadonlyArray<RuntimeModeOption>;
   onRuntimeModeChange: (mode: RuntimeMode) => void;
 }) {
+  const picker = use(DockedPickerContext);
+  const hideFastToggle = picker.layout === "bottom";
   return (
     <div className="flex flex-wrap items-center gap-2 border-t border-border/70 bg-muted/40 px-3 py-2">
-      {props.traits ? <SpeedControl traits={props.traits} /> : null}
+      {props.traits ? (
+        <SpeedControl traits={props.traits} hideFastToggle={hideFastToggle} />
+      ) : null}
       {props.traits ? <UltracodeControl traits={props.traits} /> : null}
       <PermissionsMenu
         runtimeMode={props.runtimeMode}
